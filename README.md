@@ -1,2 +1,90 @@
-# ai-interview-coach
-자기소개서와 지원 직무 기반 AI 영상 모의면접
+# 자기소개서 기반 AI 모의면접
+
+자연어처리 기말 프로젝트 · 2026년 12월 1일~14일 · 경철님, 석현님, 동욱님, 정현님
+
+사용자가 자기소개서 PDF와 지원 직무를 입력하면 기본 질문 10개를 준비한다. 1번은 1분 자기소개다. 사용자는 질문별로 카메라와 마이크를 켜고 답한다. 결과에서 자신의 영상을 다시 보고, 첫 문장을 어떻게 바꿀지와 여러 답변에서 어떤 표현을 반복했는지 확인한다.
+
+## 처음 실행하기
+
+이 첫 커밋에는 공통 데이터 예시와 검증 도구가 들어 있다. Python 3.11을 팀 기준으로 제안한다. 저장소 최상위에서 아래 명령을 실행하면 API 키나 패키지 설치 없이 팀 데이터가 맞물리는지 확인할 수 있다. Windows에서는 python3 대신 py -3을 사용할 수 있다.
+
+```bash
+python3 scripts/check_sample.py
+```
+
+예상 출력은 `OK: 10 questions / 2 completed / 3 phrase occurrences`이다. 영상 두 개는 가상 ID로 표현했다. 앱 실행 명령과 실제 모델 설정은 최초 Streamlit 앱 PR에서 추가한다.
+
+## 역할과 모듈 경계
+
+| 담당 | 구현할 모듈 경로 | 다른 파트에 전달하는 값 |
+|---|---|---|
+| A 경철님 | services/portfolio.py | PDF 페이지 목록과 확인된 자기소개서 인용. 근거가 된 페이지는 1부터 센다. |
+| B 석현님 | services/questions.py, services/feedback.py | 직무와 A의 근거를 반영한 질문 10개. 답변별 강점, 개선점, 확정 전사문의 실제 인용. |
+| C 동욱님 | app.py, ui/, services/speech.py | 카메라·마이크 녹화, 원본 전사와 교정 화면, 확정 답변 이벤트. D의 결과를 받아 영상·코칭·다시 연습 화면을 표시한다. |
+| D 정현님 | core/session.py, core/schemas.py, evals/ | 세션·시도·답변 ID, 함수 호출 연결, 반복 표현 집계, 결과 화면용 데이터. 중복 확정과 재연습 기록을 관리한다. |
+
+표의 경로는 향후 구현 위치다. 공통 데이터 예시는 [samples/session.json](samples/session.json), 필드 규칙은 [docs/data-contract.md](docs/data-contract.md)에 있다. 각자 같은 샘플로 먼저 개발한 뒤 함수를 교체한다.
+
+## 4인 GitHub 협업과 병합 규칙
+
+모든 기능은 최신 `develop`에서 새 작업 브랜치를 만들어 개발한다. 본인 계정으로 커밋하고 push한 뒤 다른 팀원에게 PR 리뷰를 요청한다. `develop`에는 리뷰를 통과한 기능을 합치고, `main`에는 통합 시연을 마친 버전을 병합한다.
+
+| 작성자 | 첫 기능 브랜치 예시 | PR에서 확인할 결과 | 추천 리뷰어 |
+|---|---|---|---|
+| 경철님 | feat/pdf-evidence | 원문 근거와 페이지 번호가 연결된다. | 석현님 |
+| 석현님 | feat/interview-coaching | 근거에서 질문 10개를 생성하고 확정 발언을 인용해 코칭한다. | 정현님 |
+| 동욱님 | feat/video-answer | 한 문항에서 촬영·전사 수정·확정 후 같은 영상을 재생한다. | 정현님 |
+| 정현님 | feat/session-results | 답변과 영상을 연결하고 반복 표현 집계와 재연습 결과를 반환한다. | 동욱님 |
+
+### 최초 한 번만 하는 설정
+
+정현님은 팀 Organization에 저장소 하나를 만들고 README로 main을 초기화한다. 방금 새로 clone한 저장소에서 아래 명령으로 develop을 먼저 게시한다. 이미 원격 develop이 있다면 `git switch develop`으로 이동해 최신 상태를 받는다.
+
+```bash
+git switch main
+git pull --ff-only origin main
+git switch -c develop
+git push -u origin develop
+git switch -c docs/team-setup
+```
+
+기존 docs/team-setup 브랜치나 PR이 있으면 해당 브랜치를 재사용하고 첫 PR의 base를 develop으로 지정한다. 새 docs/team-setup에서 시작하는 경우 ZIP을 내려받아 다음 명령을 실행한다.
+
+```bash
+unzip -o ~/Downloads/interview-repo-starter.zip
+python3 scripts/check_sample.py
+git add README.md docs samples scripts .github .gitignore
+git diff --cached --stat
+git commit -m "docs: 4인 브랜치 협업 규칙과 공통 JSON 추가"
+git push -u origin docs/team-setup
+```
+
+첫 PR의 **base는 develop, compare는 docs/team-setup**이다. 제목은 `docs: 4인 브랜치 협업 규칙과 공통 JSON 추가`로 쓴다. 본문에는 “담당별 입력·출력과 기능 브랜치 병합 절차를 정의했습니다. 검증 명령은 python3 scripts/check_sample.py입니다. 각 파트에서 샘플 필드를 사용할 수 있는지 확인해 주세요.”를 넣고, 실행 결과를 첨부한다. 다른 팀원 1명이 승인하면 작성자가 병합한다.
+
+### 각자 새 기능을 시작할 때
+
+공통 규칙 PR이 develop에 들어간 뒤 아래처럼 작업을 시작한다. 경철님 예시이며 다른 팀원은 표의 브랜치 이름을 사용한다.
+
+```bash
+git fetch origin
+git switch develop
+git pull --ff-only origin develop
+git switch -c feat/pdf-evidence
+# 구현과 로컬 검증을 마친 뒤
+git add services/portfolio.py
+git commit -m "feat: 자기소개서 원문과 페이지 근거 추출"
+git push -u origin feat/pdf-evidence
+```
+
+1. **이슈와 범위** — 한 이슈에 담당자·입력·출력·완료 기준을 적고, 작업 한 건마다 새 브랜치를 연다. PR에 관련 이슈를 `Refs #번호`로 연결한다. 통합 확인 뒤 이슈를 완료 처리한다.
+2. **기능 PR** — base는 develop, compare는 본인의 작업 브랜치다. PR에 재현 명령이나 화면 조작, 실제 결과를 적는다. 코드 변경은 기능 경로에, 개인정보가 없는 가상 입력만 samples/에 둔다. 데이터 키는 snake_case, JSON은 UTF-8로 맞춘다.
+3. **상호 리뷰** — 작성자 외 1명이 확인한다. 공통 JSON이 바뀌면 그 필드를 읽는 담당자를 리뷰어로 지정하고 샘플·계약·검증기를 함께 수정한다. 수정 요청은 같은 브랜치에 추가 커밋으로 반영한다.
+4. **충돌 해결** — 충돌이 생기면 작성자가 작업 브랜치에서 `git fetch origin`, `git merge origin/develop`을 실행하고 충돌 파일을 두 담당자가 함께 확인한다. 해결한 파일을 add·commit하고 검증 뒤 같은 브랜치에 push한다.
+5. **기능 병합** — 승인과 검증이 끝나면 작성자가 자신의 PR을 develop에 병합한다. 네 명 모두 작성·리뷰·병합에 참여한다. 다음 작업은 최신 develop에서 분기한다.
+6. **시연·제출 병합** — 정현님은 develop에서 ‘PDF → 질문 10개 → 녹화 → 인용 피드백 → 재생’을 점검한다. develop → main 릴리스 PR에 기능 PR 링크와 시연 결과를 적고 타 팀원 승인 후 Create a merge commit으로 병합한다. 진행 중 오류는 fix 브랜치에서 수정하고 develop으로 먼저 병합한다.
+
+실제 PDF·영상·전사문은 private_inputs/ 또는 recordings/에 두며 API 키는 로컬 .env 또는 .streamlit/secrets.toml에 둔다.
+
+## 첫 통합 목표
+
+12월 3일까지 샘플 PDF에서 직무 질문 10개를 만들고, 1번 자기소개 영상 한 건을 녹화한다. 답변 확정 후 문항 피드백의 인용을 누르면 그 답변 영상이 열려야 한다. 이후 나머지 문항과 회차 집계, 재연습을 연결해 12월 14일 GitHub 코드·PPT·3분 이내 시연 영상을 제출한다.
