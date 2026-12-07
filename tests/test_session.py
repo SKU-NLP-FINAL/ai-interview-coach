@@ -17,7 +17,7 @@ class SessionTests(unittest.TestCase):
 
     def follow(self, slot):
         return self.session.add_follow_up(slot.answer_id, text="직접 맡은 일은 무엇인가요?",
-                                          evidence_ids=["E01"], is_sufficient=True, reason="행동이 구체적입니다.")
+                                          evidence_ids=["E01"], is_sufficient=False, reason="추가 설명이 필요합니다.")
 
     def finish(self, base):
         first = self.follow(base)

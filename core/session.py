@@ -67,6 +67,20 @@ class InterviewSession:
                 state.update(status="completed", end_reason="followup_limit")
         return True
 
+    def complete_if_sufficient(self, answer_id, reason):
+        """Apply B's sufficient verdict before a second follow-up is issued."""
+        answer = self._answers[answer_id]
+        state = self._attempts[answer["attempt_id"]]
+        if not reason.strip() or self._slots[answer["attempt_id"]].answer_id != answer_id:
+            raise ValueError("현재 확정 답변의 판단 이유가 필요합니다.")
+        if state["end_reason"] == "sufficient":
+            return
+        if state["status"] != "active" or state["followups_answered"] != 1:
+            raise ValueError("첫 꼬리 답변 확정 직후에만 조기 완료할 수 있습니다.")
+        self._assessments[answer_id] = dict(answer_id=answer_id, is_sufficient=True,
+                                            reason=reason, choice=None)
+        state.update(status="completed", end_reason="sufficient")
+
     def add_follow_up(self, parent_answer_id, *, text, evidence_ids, is_sufficient, reason):
         """Record B's decision and return the same reserved slot if the call is retried."""
         parent = self._answers[parent_answer_id]
@@ -77,6 +91,8 @@ class InterviewSession:
         state = self._attempts[tid]
         if state["status"] != "active" or self._slots[tid].answer_id != parent_answer_id:
             raise ValueError("현재 시도의 마지막 확정 답변만 이어갈 수 있습니다.")
+        if is_sufficient and state["followups_answered"] == 1:
+            raise ValueError("충분한 첫 꼬리 답변은 판단 이유와 함께 완료하세요.")
         if not text.strip() or type(is_sufficient) is not bool or (is_sufficient and not reason.strip()):
             raise ValueError("꼬리질문과 충분 여부 판단 근거를 확인하세요.")
         base = self._answers[state["base_answer_id"]]["question_id"]
