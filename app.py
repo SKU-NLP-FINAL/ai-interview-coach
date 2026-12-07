@@ -1,0 +1,113 @@
+"""Streamlit 진입점이자 조립 루트(Composition Root).
+
+출처:
+- README.md "역할과 모듈 경계" — C 담당 app.py, "최초 Streamlit 앱 PR"
+- 개발계획서 1쪽 "사용자가 경험하는 한 회차" — 자료 입력 → 질문 준비 → 답변 → 코칭 → 결과
+- 분담표 D "API 키 없이 고정 응답으로 실행"
+
+SOLID 의존 역전: 화면 모듈(ui/)은 Protocol(ui.ports, services.speech.Transcriber)에만 의존하고,
+여기서만 구현체를 고른다. D의 core/session.py가 나오면 build_gateway()만 바꾼다.
+
+실행: uv run streamlit run app.py
+설정: .streamlit/secrets.toml 또는 환경 변수 OPENAI_API_KEY, OPENAI_TRANSCRIBE_MODEL(선택)
+"""
+
+from __future__ import annotations
+
+import os
+
+import streamlit as st
+
+from services.speech import DEFAULT_TRANSCRIBE_MODEL, FakeTranscriber, OpenAITranscriber, Transcriber
+from ui.intake import render_intake
+from ui.interview import render_interview
+from ui.ports import SessionGateway
+from ui.results import render_results
+from ui.sample_gateway import SampleSessionGateway
+
+
+def read_setting(name: str) -> str | None:
+    """설정값을 읽는다.
+
+    입력: name — 키 이름(예: "OPENAI_API_KEY")
+    출력: st.secrets 값, 없으면 환경 변수 값, 둘 다 없으면 None
+    """
+    try:
+        value = st.secrets.get(name)
+    except Exception:  # secrets.toml이 없으면 st.secrets 접근이 실패할 수 있다
+        value = None
+    return value or os.environ.get(name) or None
+
+
+@st.cache_resource
+def build_transcriber(api_key: str | None, model: str) -> Transcriber:
+    """전사기 구현을 고른다(사용자 간 공유되는 클라이언트라 cache_resource).
+
+    입력: api_key(없으면 None), model(전사 모델 이름)
+    출력: API 키가 있으면 OpenAITranscriber, 없으면 FakeTranscriber
+    """
+    if api_key:
+        return OpenAITranscriber(api_key, model=model)
+    return FakeTranscriber()
+
+
+def build_gateway() -> SessionGateway:
+    """입력: 없음 / 출력: D 연동 구현. 지금은 샘플 기반, core/session.py 준비 후 교체."""
+    return SampleSessionGateway()
+
+
+def go_to(stage: str) -> None:
+    """[콜백] 화면 단계 전환. 입력: stage("intake" | "interview" | "results") / 출력: 없음."""
+    st.session_state["stage"] = stage
+
+
+def reset_session() -> None:
+    """[콜백] 처음부터 다시: 세션 상태를 모두 지운다. 입력·출력: 없음."""
+    st.session_state.clear()
+
+
+st.set_page_config(page_title="AI 모의면접", page_icon=":material/record_voice_over:")
+
+# 세션 상태 초기화는 한곳에서 한다(사용자별 상태, 모듈 전역 상태 금지).
+if "gateway" not in st.session_state:
+    st.session_state["gateway"] = build_gateway()
+st.session_state.setdefault("stage", "intake")
+st.session_state.setdefault("clip_store", {})
+
+gateway: SessionGateway = st.session_state["gateway"]
+api_key = read_setting("OPENAI_API_KEY")
+transcribe_model = read_setting("OPENAI_TRANSCRIBE_MODEL") or DEFAULT_TRANSCRIBE_MODEL
+transcriber = build_transcriber(api_key, transcribe_model)
+
+with st.sidebar:
+    # 실제로 쓰는 전사 모델 이름을 보여 준다(설정으로 바꾼 경우 포함).
+    st.caption(f"전사: OpenAI {transcribe_model}" if api_key else "전사: 고정 응답 (API 키 없음)")
+    session_input = st.session_state.get("session_input")
+    if session_input is not None:
+        st.caption(f"회차 {session_input.session_id} · {session_input.target_role}")
+    st.button("처음부터 다시", key="reset", icon=":material/restart_alt:", on_click=reset_session)
+
+stage = st.session_state["stage"]
+if stage == "intake":
+    submission = render_intake()
+    if submission is not None:
+        gateway.start_session(submission.session_input)
+        st.session_state["session_input"] = submission.session_input
+        st.session_state["pdf_bytes"] = submission.pdf_bytes  # TODO(A 연결): services/portfolio.py로 전달
+        go_to("interview")
+        st.rerun()
+elif stage == "interview":
+    render_interview(
+        gateway,
+        gateway,
+        transcriber,
+        st.session_state["clip_store"],
+        on_finish=lambda: go_to("results"),
+    )
+else:
+    render_results(
+        gateway,
+        gateway.list_questions(),
+        st.session_state["clip_store"],
+        on_back=lambda: go_to("interview"),
+    )
