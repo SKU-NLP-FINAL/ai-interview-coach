@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "session_id": "S01",
   "target_role": "IT 기술영업",
   "job_description": null,
@@ -38,85 +38,64 @@
   "questions": [
     {
       "question_id": "Q01",
-      "topic": "자기소개",
+      "topic": "1분 자기소개",
       "text": "기술영업에 연결되는 강점과 경험을 담아 1분간 소개해 주세요.",
       "evidence_ids": [
         "E01",
         "E04"
-      ]
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
     },
     {
       "question_id": "Q02",
-      "topic": "지원동기",
+      "topic": "지원 동기",
       "text": "고객 응대 경험의 어떤 부분이 기술영업 지원으로 이어졌나요?",
       "evidence_ids": [
         "E01"
-      ]
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
     },
     {
       "question_id": "Q03",
-      "topic": "요구 파악",
-      "text": "고객이 처음 요청한 내용과 실제 필요한 것이 달랐을 때 무엇을 물었나요?",
+      "topic": "강점과 약점",
+      "text": "자신의 강점과 약점을 경험과 함께 설명해 주세요.",
       "evidence_ids": [
         "E02"
-      ]
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
     },
     {
-      "question_id": "Q04",
-      "topic": "대안 제시",
-      "text": "가능한 선택지를 설명할 때 무엇을 기준으로 순서를 정했나요?",
+      "question_id": "F01",
+      "topic": "꼬리질문",
+      "text": "고객의 요청을 어떤 질문으로 확인했나요?",
       "evidence_ids": [
         "E02"
-      ]
+      ],
+      "follow_up_of": "Q01",
+      "parent_answer_id": "A01"
     },
     {
-      "question_id": "Q05",
-      "topic": "고객 대응",
-      "text": "고객이 제안한 대안을 거절한다면 다음 대화를 어떻게 이어가겠습니까?",
+      "question_id": "F02",
+      "topic": "꼬리질문",
+      "text": "두 선택지를 어떻게 비교해 드렸나요?",
       "evidence_ids": [
         "E02"
-      ]
+      ],
+      "follow_up_of": "Q01",
+      "parent_answer_id": "A02"
     },
     {
-      "question_id": "Q06",
-      "topic": "기술 설명",
-      "text": "낯선 기술 용어를 풀어 설명했던 예를 하나 들어 주세요.",
+      "question_id": "F03",
+      "topic": "꼬리질문",
+      "text": "팀원이 설명을 이해했는지 어떻게 확인했나요?",
       "evidence_ids": [
         "E04"
-      ]
-    },
-    {
-      "question_id": "Q07",
-      "topic": "이해 확인",
-      "text": "상대방이 설명을 이해했는지 어떻게 확인했나요?",
-      "evidence_ids": [
-        "E04"
-      ]
-    },
-    {
-      "question_id": "Q08",
-      "topic": "개인 기여",
-      "text": "서비스 시연에서 본인이 직접 맡은 일은 무엇인가요?",
-      "evidence_ids": [
-        "E03"
-      ]
-    },
-    {
-      "question_id": "Q09",
-      "topic": "문제 대응",
-      "text": "고객 앞에서 시연이 중단된다면 무엇부터 확인하겠습니까?",
-      "evidence_ids": [
-        "E03"
-      ]
-    },
-    {
-      "question_id": "Q10",
-      "topic": "경험 적용",
-      "text": "처음 만난 고객에게 제품을 소개할 때 매장 응대 경험을 어떻게 활용하겠습니까?",
-      "evidence_ids": [
-        "E01",
-        "E02"
-      ]
+      ],
+      "follow_up_of": "Q01",
+      "parent_answer_id": "A04"
     }
   ],
   "answers": [
@@ -127,16 +106,38 @@
       "duration_seconds": 18,
       "clip_id": "CL01",
       "raw_transcript": "저는 일단 고객 문의를 응대했습니다. 저는 일단 고객의 말을 먼저 듣습니다.",
-      "confirmed_text": "저는 고객 문의를 응대했습니다. 고객의 말을 먼저 듣습니다."
+      "confirmed_text": "저는 고객 문의를 응대했습니다. 고객의 말을 먼저 듣습니다.",
+      "input_mode": "voice"
     },
     {
       "answer_id": "A02",
+      "attempt_id": "T01",
+      "question_id": "F01",
+      "input_mode": "text",
+      "duration_seconds": 0,
+      "clip_id": null,
+      "raw_transcript": "저는 일단 어떤 용도인지 여쭤본 뒤 두 선택지를 드렸습니다.",
+      "confirmed_text": "저는 일단 어떤 용도인지 여쭤본 뒤 두 선택지를 드렸습니다."
+    },
+    {
+      "answer_id": "A03",
+      "attempt_id": "T01",
+      "question_id": "F02",
+      "input_mode": "text",
+      "duration_seconds": 0,
+      "clip_id": null,
+      "raw_transcript": "가격과 예상 대기 시간을 함께 설명했습니다.",
+      "confirmed_text": "가격과 예상 대기 시간을 함께 설명했습니다."
+    },
+    {
+      "answer_id": "A04",
       "attempt_id": "T02",
-      "question_id": "Q02",
-      "duration_seconds": 12,
-      "clip_id": "CL02",
-      "raw_transcript": "저는 일단 고객이 선택지를 비교하도록 돕는 일이 좋았습니다.",
-      "confirmed_text": "저는 고객이 선택지를 비교하도록 돕는 일이 좋았습니다."
+      "question_id": "Q01",
+      "input_mode": "text",
+      "duration_seconds": 0,
+      "clip_id": null,
+      "raw_transcript": "팀원에게 기술 용어를 예시로 설명한 경험이 있습니다.",
+      "confirmed_text": "팀원에게 기술 용어를 예시로 설명한 경험이 있습니다."
     }
   ],
   "feedback": [
@@ -144,32 +145,63 @@
       "answer_id": "A01",
       "quote": "고객의 말을 먼저 듣습니다.",
       "strength": "고객을 대하는 방식을 구체적으로 밝혔습니다.",
-      "improvement": "첫 문장에 지원 직무와 경청이라는 강점을 함께 담아 보세요."
-    },
-    {
-      "answer_id": "A02",
-      "quote": "고객이 선택지를 비교하도록 돕는 일",
-      "strength": "고객 응대에서 보람을 느낀 순간을 설명했습니다.",
-      "improvement": "기술 제품을 비교하는 고객에게 이 경험을 어떻게 적용할지 덧붙여 보세요."
+      "improvement": "첫 문장에 지원 직무와 경청이라는 강점을 함께 담아 보세요.",
+      "retry_sentence": "저는 고객의 말을 먼저 듣고 필요한 선택지를 설명하는 지원자입니다."
     }
   ],
   "result": {
     "selected_answer_ids": [
-      "A01",
-      "A02"
+      "A01"
     ],
-    "completed_questions": 2,
-    "total_questions": 10,
+    "completed_questions": 1,
+    "total_questions": 3,
     "repeated_phrases": [
       {
         "phrase": "저는 일단",
-        "occurrences": 3,
+        "occurrences": 2,
         "question_ids": [
-          "Q01",
-          "Q02"
+          "Q01"
         ]
       }
     ],
     "retry_question_id": "Q01"
-  }
+  },
+  "assessments": [
+    {
+      "answer_id": "A01",
+      "is_sufficient": false,
+      "reason": "구체적인 질문 내용이 필요합니다.",
+      "choice": "continue"
+    },
+    {
+      "answer_id": "A02",
+      "is_sufficient": false,
+      "reason": "두 선택지의 비교 기준이 필요합니다.",
+      "choice": "continue"
+    },
+    {
+      "answer_id": "A04",
+      "is_sufficient": true,
+      "reason": "직접 맡은 설명과 방법을 밝혔습니다.",
+      "choice": "skip"
+    }
+  ],
+  "attempts": [
+    {
+      "attempt_id": "T01",
+      "base_answer_id": "A01",
+      "status": "completed",
+      "followups_answered": 2,
+      "end_reason": "followup_limit",
+      "pending_question_id": null
+    },
+    {
+      "attempt_id": "T02",
+      "base_answer_id": "A04",
+      "status": "paused",
+      "followups_answered": 0,
+      "end_reason": "user_skipped",
+      "pending_question_id": "F03"
+    }
+  ]
 }
