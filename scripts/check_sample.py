@@ -45,6 +45,7 @@ def validate(data):
         if answer["input_mode"] == "text":
             assert answer["clip_id"] is None and answer["duration_seconds"] == 0
 
+    assessments = index_by(data["assessments"], "answer_id")
     latest_completed = {}
     visited_answers = set()
     visited_questions = set(bases)
@@ -73,15 +74,19 @@ def validate(data):
         if status == "paused":
             assert pending and attempt["end_reason"] == "user_skipped"
         elif status == "completed":
-            # Only the agreed two-follow-up completion path is in this fixture.
-            assert count == 2 and attempt["end_reason"] == "followup_limit"
+            assert pending is None
+            if attempt["end_reason"] == "sufficient":
+                assert count == 1 and assessments[current]["is_sufficient"] is True
+                assert assessments[current]["choice"] is None
+            else:
+                assert count == 2 and attempt["end_reason"] == "followup_limit"
             latest_completed[base] = attempt["base_answer_id"]
         else:
             assert attempt["end_reason"] is None
         assert count < 2 or status == "completed"
     assert visited_questions == questions.keys() and visited_answers == answers.keys()
 
-    for aid, item in index_by(data["assessments"], "answer_id").items():
+    for aid, item in assessments.items():
         assert aid in answers and isinstance(item["is_sufficient"], bool)
         assert not item["is_sufficient"] or item["reason"].strip()
         assert item["choice"] in ("continue", "skip", None)
