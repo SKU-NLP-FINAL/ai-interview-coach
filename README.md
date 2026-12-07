@@ -88,3 +88,28 @@ git push -u origin feat/pdf-evidence
 ## 첫 통합 목표
 
 샘플 PDF로 세 기본 문항을 준비하고, Q01의 기본·꼬리 답변을 음성 또는 텍스트로 확정한다. 같은 문항을 다시 연습하다 보류해도 첫 완료 결과와 진행률 1/3이 유지되는지 확인한다. 이후 나머지 문항과 회차 집계, 재연습을 연결해 12월 14일 GitHub 코드·PPT·3분 이내 시연 영상을 제출한다.
+
+## 로컬 REST API로 실행하기
+
+저장소 루트에서 `uv sync --locked` 후 두 터미널을 연다.
+
+```sh
+# 터미널 1 · FastAPI
+uv run uvicorn api.app:app --host 127.0.0.1 --port 8011
+```
+
+```sh
+# 터미널 2 · Streamlit (macOS/Linux)
+INTERVIEW_API_URL=http://127.0.0.1:8011 uv run streamlit run app.py --server.port 8511
+```
+
+API 문서는 http://127.0.0.1:8011/docs 에서 열 수 있다. 환경 변수를 생략하면 기존 단일 프로세스 모드로 실행된다. API는 단일 워커 메모리에 회차와 PDF를 보관한다. 서버 재시작 후 새 회차를 시작한다. 질문과 판단에는 B 연결 전 샘플을 사용한다.
+
+| 요청 | 기능 |
+|---|---|
+| POST /sessions | 폼으로 target_role, 선택 job_description·pdf를 받고 회차와 기본 3문항 반환 |
+| POST /sessions/{sid}/attempts | question_id를 받아 새 시도와 기본 답변 ID 발급 |
+| PUT /sessions/{sid}/attempts/{tid}/answers/{aid} | 발급된 답변 확정. 동일 내용 재전송은 saved=false, 확정 내용 변경은 409 |
+| POST /sessions/{sid}/attempts/{tid}/answers/{aid}/assessment | 판단 이유·다음 질문과 슬롯 또는 완료 결과 반환. 동일 요청 처리 중에는 202, 완료 후에는 기존 응답 반환 |
+| PATCH /sessions/{sid}/attempts/{tid} | parent_answer_id와 상태(paused/active)로 보류·복원 |
+| GET /sessions/{sid}/result | 현재 진행률·반복 표현·답변 이력과 코칭 조회 |

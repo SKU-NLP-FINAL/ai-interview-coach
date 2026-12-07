@@ -17,7 +17,7 @@ class SampleSessionGateway:
                       for q in data["questions"] if q["follow_up_of"] is None}
         self.phrases = [p["phrase"] for p in data["result"]["repeated_phrases"]]
 
-    def start_session(self, session_input):
+    def start_session(self, session_input, pdf_bytes=None):
         self.session = InterviewSession(session_input.target_role, session_input.job_description)
         self.slots = {}
         return self.session.session_id

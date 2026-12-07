@@ -1,0 +1,51 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+from fastapi.testclient import TestClient
+
+from api.app import app, sessions
+
+
+def test_session_http_contract(monkeypatch):
+    client = TestClient(app)
+    attachment = b"%PDF-1.4 test"
+    created = client.post("/sessions", data={"target_role": "기술영업"},
+                          files={"pdf": ("sample.pdf", attachment, "application/pdf")})
+    assert created.status_code == 201
+    sid = created.json()["session_id"]
+    assert sessions[sid].pdf == attachment
+    root = f"/sessions/{sid}"
+    ids = client.post(root + "/attempts", json={"question_id": "Q01"}).json()
+    attempt = root + "/attempts/" + ids["attempt_id"]
+    answer = attempt + "/answers/" + ids["answer_id"]
+    body = dict(question_id="Q01", input_mode="text", confirmed_text="지원했습니다.",
+                raw_transcript="지원했습니다.", duration_seconds=0)
+    assert client.post(answer + "/assessment").status_code == 409
+    assert client.put(answer, json=body).json() == {"saved": True}
+    assert client.put(answer, json=body).json() == {"saved": False}
+    assert client.put(answer, json={**body, "confirmed_text": "다른 답변"}).status_code == 409
+    assert client.put(answer.replace(ids["attempt_id"], "wrong"), json=body).status_code == 404
+    assert client.get(root + "/result").json()["completed_questions"] == 0
+
+    started, release = Event(), Event()
+    gateway = sessions[sid].gateway
+    original = gateway.next_follow_up
+
+    def delayed(aid):
+        started.set()
+        assert release.wait(5)
+        return original(aid)
+
+    monkeypatch.setattr(gateway, "next_follow_up", delayed)
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(client.post, answer + "/assessment")
+        try:
+            assert started.wait(5)
+            assert client.post(answer + "/assessment").status_code == 202
+        finally:
+            release.set()
+        decision = first.result().json()
+    assert client.post(answer + "/assessment").json() == decision
+    for status in ("paused", "active"):
+        state = client.patch(attempt, json={"parent_answer_id": ids["answer_id"], "status": status}).json()
+        assert state["pending"]["answer_id"] == decision["next_slot"]["answer_id"]

@@ -19,6 +19,7 @@ import os
 import streamlit as st
 
 from services.speech import DEFAULT_TRANSCRIBE_MODEL, FakeTranscriber, OpenAITranscriber, Transcriber
+from ui.http_gateway import HttpSessionGateway
 from ui.intake import render_intake
 from ui.interview import render_interview
 from ui.ports import SessionGateway
@@ -53,7 +54,8 @@ def build_transcriber(api_key: str | None, model: str) -> Transcriber:
 
 def build_gateway() -> SessionGateway:
     """입력: 없음 / 출력: D 연동 구현. D 세션 저장과 샘플 질문을 연결한다."""
-    return SampleSessionGateway()
+    url = os.environ.get("INTERVIEW_API_URL")
+    return HttpSessionGateway(url) if url else SampleSessionGateway()
 
 
 def go_to(stage: str) -> None:
@@ -91,7 +93,7 @@ stage = st.session_state["stage"]
 if stage == "intake":
     submission = render_intake()
     if submission is not None:
-        st.session_state["session_id"] = gateway.start_session(submission.session_input)
+        st.session_state["session_id"] = gateway.start_session(submission.session_input, submission.pdf_bytes)
         st.session_state["session_input"] = submission.session_input
         st.session_state["pdf_bytes"] = submission.pdf_bytes  # TODO(A 연결): services/portfolio.py로 전달
         go_to("interview")

@@ -27,7 +27,7 @@ from ui.models import (
 class SessionStarter(Protocol):
     """회차를 시작한다. 사용처: app.py(입력 화면 제출 직후)."""
 
-    def start_session(self, session_input: SessionInput) -> str:
+    def start_session(self, session_input: SessionInput, pdf_bytes: bytes | None = None) -> str:
         """입력: SessionInput(session_id, target_role, job_description) / 출력: 없음."""
         ...
 
