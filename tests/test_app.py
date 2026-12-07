@@ -60,16 +60,21 @@ def test_text_answer_confirm_once_then_follow_up_and_results():
     assert any("꼬리질문" in s.value for s in at.subheader)
     base_id = gateway.list_answers()[0].answer_id
     prefix = f"ans_{base_id}_fu_v0"
+    at.button(key=f"skip_{base_id}").click().run()
+    at.button(key="iv_prev").click().run()
+    at.button(key=f"resume_{base_id}").click().run()
+    assert gateway.get_result().completed_questions == 0
     at.segmented_control(key=f"{prefix}_mode").set_value("text").run()
     at.text_area(key=f"{prefix}_typed").set_value("시연 일정표를 직접 만들었습니다.").run()
     at.button(key=f"{prefix}_confirm").click().run()
     assert len(gateway.list_answers()) == 2
+    assert any("문항 완료" in msg.value for msg in at.success)
 
     # 중간 종료 → 결과 화면
     at.button(key="iv_finish").click().run()
     assert not at.exception
     assert at.session_state["stage"] == "results"
-    assert at.metric[0].value == "1 / 10"
+    assert at.metric[0].value == "1 / 3"
 
 
 def test_voice_answer_is_transcribed_and_editable():
@@ -169,3 +174,27 @@ def test_retry_transcription_uses_preserved_audio_after_navigation():
         assert at.session_state["ans_Q01_v0_seconds"] == 2.0
         at.run()  # 재실행해도 같은 녹음을 다시 전사하지 않는다
     assert len(calls) == 1
+
+def test_second_follow_up_completion_and_retry_isolation():
+    at = _start_interview()
+    at.button(key="iv_next").click().run()
+    gateway = at.session_state["gateway"]
+
+    def confirm(prefix, message):
+        at.segmented_control(key=f"{prefix}_mode").set_value("text").run()
+        at.text_area(key=f"{prefix}_typed").set_value(message).run()
+        at.button(key=f"{prefix}_confirm").click().run()
+        assert not at.exception
+        return gateway.list_answers()[-1].answer_id
+
+    base = confirm("ans_Q02_v0", "고객 문제를 해결하고 싶습니다.")
+    first = confirm(f"ans_{base}_fu_v0", "제품을 비교했습니다.")
+    assert gateway.get_result().completed_questions == 0
+    confirm(f"ans_{first}_fu_v0", "고객의 선택을 확인했습니다.")
+    assert gateway.get_result().selected_answer_ids == (base,)
+
+    at.button(key="ans_Q02_v0_retry").click().run()
+    retry = confirm("ans_Q02_v1", "새 지원 동기입니다.")
+    assert retry != base
+    at.button(key=f"skip_{retry}").click().run()
+    assert gateway.get_result().selected_answer_ids == (base,)

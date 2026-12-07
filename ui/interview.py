@@ -3,7 +3,7 @@
 출처:
 - 개발계획서 1쪽 "2 질문 준비"(1번은 1분 자기소개), "3 영상 답변"
 - 분담표 C "고정 질문으로 기본·꼬리 답변을 각각 녹음하고 수정·확정한다."
-- 분담표 D "10문항과 중간 종료를 실행한다."
+- 공통 JSON v2의 기본 3문항과 중간 종료
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import streamlit as st
 from services.speech import Transcriber
 from ui.answer_input import render_answer_input
 from ui.models import Question
-from ui.ports import AnswerRecorder, QuestionProvider
+from ui.ports import AnswerRecorder, QuestionProvider, SessionGateway
 
 INDEX_KEY = "iv_index"
 
@@ -38,7 +38,7 @@ def _follow_up_for(answer_id: str, provider: QuestionProvider) -> Question | Non
 
 
 def render_interview(
-    provider: QuestionProvider,
+    provider: SessionGateway,
     recorder: AnswerRecorder,
     transcriber: Transcriber,
     clip_store: MutableMapping[str, bytes],
@@ -63,7 +63,8 @@ def render_interview(
     index = min(st.session_state.setdefault(INDEX_KEY, 0), total - 1)
     question = questions[index]
 
-    st.progress((index + 1) / total, text=f"문항 {index + 1} / {total}")
+    progress = st.empty()
+    st.caption(f"현재 문항 {index + 1} / {total}")
     with st.container(border=True):
         st.subheader(f"{question.question_id} · {question.topic}")
         st.markdown(question.text)
@@ -71,15 +72,38 @@ def render_interview(
             question, recorder, transcriber, clip_store, key_prefix=f"ans_{question.question_id}"
         )
 
-    if base is not None:
-        follow_up = _follow_up_for(base.answer_id, provider)
-        if follow_up is not None:
-            with st.container(border=True):
-                st.subheader(f"꼬리질문 · {question.question_id}")
-                st.markdown(follow_up.text)
-                render_answer_input(
-                    follow_up, recorder, transcriber, clip_store, key_prefix=f"ans_{base.answer_id}_fu"
-                )
+    parent = base
+    for depth in range(1, 3):
+        if parent is None:
+            break
+        follow_up = _follow_up_for(parent.answer_id, provider)
+        if follow_up is None:
+            reason = provider.completion_reason(parent.answer_id)
+            if reason:
+                st.success(f"문항 완료 · {reason}")
+            break
+        parent_id = parent.answer_id
+        paused_key = f"paused_{parent_id}"
+        with st.container(border=True):
+            st.subheader(f"꼬리질문 {depth} · {question.question_id}")
+            st.markdown(follow_up.text)
+            st.caption("샘플 질문으로 연습 중입니다.")
+            if st.session_state.get(paused_key):
+                if st.button("이어 답하기", key=f"resume_{parent_id}"):
+                    provider.choose_follow_up(parent_id, "continue")
+                    st.session_state[paused_key] = False
+                    st.rerun()
+                break
+            parent = render_answer_input(follow_up, recorder, transcriber, clip_store,
+                                         key_prefix=f"ans_{parent_id}_fu")
+            if parent is None and st.button("건너뛰기", key=f"skip_{parent_id}"):
+                provider.choose_follow_up(parent_id, "skip")
+                st.session_state[paused_key] = True
+                _move(1, total)
+                st.rerun()
+
+    result = provider.get_result()
+    progress.progress(result.completed_questions / total, text=f"완료 {result.completed_questions} / {total}")
 
     with st.container(horizontal=True):
         st.button(

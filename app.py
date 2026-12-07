@@ -6,7 +6,7 @@
 - 분담표 D "API 키 없이 고정 응답으로 실행"
 
 SOLID 의존 역전: 화면 모듈(ui/)은 Protocol(ui.ports, services.speech.Transcriber)에만 의존하고,
-여기서만 구현체를 고른다. D의 core/session.py가 나오면 build_gateway()만 바꾼다.
+여기서만 구현체를 고른다. D 세션과 B의 샘플 응답을 조립한다.
 
 실행: uv run streamlit run app.py
 설정: .streamlit/secrets.toml 또는 환경 변수 OPENAI_API_KEY, OPENAI_TRANSCRIBE_MODEL(선택)
@@ -52,7 +52,7 @@ def build_transcriber(api_key: str | None, model: str) -> Transcriber:
 
 
 def build_gateway() -> SessionGateway:
-    """입력: 없음 / 출력: D 연동 구현. 지금은 샘플 기반, core/session.py 준비 후 교체."""
+    """입력: 없음 / 출력: D 연동 구현. D 세션 저장과 샘플 질문을 연결한다."""
     return SampleSessionGateway()
 
 
@@ -84,14 +84,14 @@ with st.sidebar:
     st.caption(f"전사: OpenAI {transcribe_model}" if api_key else "전사: 고정 응답 (API 키 없음)")
     session_input = st.session_state.get("session_input")
     if session_input is not None:
-        st.caption(f"회차 {session_input.session_id} · {session_input.target_role}")
+        st.caption(f"회차 {st.session_state['session_id']} · {session_input.target_role}")
     st.button("처음부터 다시", key="reset", icon=":material/restart_alt:", on_click=reset_session)
 
 stage = st.session_state["stage"]
 if stage == "intake":
     submission = render_intake()
     if submission is not None:
-        gateway.start_session(submission.session_input)
+        st.session_state["session_id"] = gateway.start_session(submission.session_input)
         st.session_state["session_input"] = submission.session_input
         st.session_state["pdf_bytes"] = submission.pdf_bytes  # TODO(A 연결): services/portfolio.py로 전달
         go_to("interview")

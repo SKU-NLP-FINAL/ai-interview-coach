@@ -8,16 +8,11 @@
 
 from __future__ import annotations
 
-import uuid
+
 
 import streamlit as st
 
 from ui.models import IntakeSubmission, SessionInput
-
-
-def new_session_id() -> str:
-    """입력: 없음 / 출력: 회차 식별자 문자열(예: "S-1a2b3c4d")."""
-    return f"S-{uuid.uuid4().hex[:8]}"
 
 
 def render_intake() -> IntakeSubmission | None:
@@ -28,7 +23,7 @@ def render_intake() -> IntakeSubmission | None:
     연결: app.py가 결과를 SessionStarter.start_session()에 넘긴다.
     """
     st.title("자기소개서 기반 AI 모의면접")
-    st.caption("지원 직무와 자기소개서로 예상 질문 10개를 준비하고, 질문마다 답변을 연습합니다.")
+    st.caption("지원 직무와 자기소개서로 기본 질문 3개를 준비하고, 질문마다 답변을 연습합니다.")
 
     with st.form("intake_form"):
         role = st.text_input("지원 직무", key="intake_role", placeholder="예: IT 기술영업")
@@ -51,7 +46,7 @@ def render_intake() -> IntakeSubmission | None:
         return None
     return IntakeSubmission(
         session_input=SessionInput(
-            session_id=new_session_id(),
+
             target_role=target_role,
             job_description=job_description.strip() or None,
         ),

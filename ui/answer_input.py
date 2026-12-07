@@ -157,13 +157,14 @@ def render_answer_input(
 
     if answer is not None:
         st.success(answer.confirmed_text, title="답변을 확정했습니다", icon=":material/check_circle:")
-        st.button(
-            "다시 답하기",
-            key=f"{k}_retry",
-            icon=":material/replay:",
-            on_click=_on_new_attempt,
-            args=(key_prefix,),
-        )
+        if question.follow_up_of is None:
+            st.button(
+                "다시 답하기",
+                key=f"{k}_retry",
+                icon=":material/replay:",
+                on_click=_on_new_attempt,
+                args=(key_prefix,),
+            )
         return answer
 
     mode = st.segmented_control(

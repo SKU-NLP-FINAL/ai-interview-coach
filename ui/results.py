@@ -80,7 +80,7 @@ def render_results(
             st.markdown(f"**{_answer_title(answer, topics)}**")
             mode = "음성" if answer.input_mode == "voice" else "텍스트"
             is_previous = not is_follow_up(answer, topics) and answer.answer_id not in selected
-            status = " · 이전 시도" if is_previous else ""
+            status = " · 집계 제외" if is_previous else ""
             st.caption(f"{answer.duration_seconds}초 · {mode}{status}")
             if answer.clip_id and answer.clip_id in clip_store:
                 st.audio(

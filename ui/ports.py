@@ -27,7 +27,7 @@ from ui.models import (
 class SessionStarter(Protocol):
     """회차를 시작한다. 사용처: app.py(입력 화면 제출 직후)."""
 
-    def start_session(self, session_input: SessionInput) -> None:
+    def start_session(self, session_input: SessionInput) -> str:
         """입력: SessionInput(session_id, target_role, job_description) / 출력: 없음."""
         ...
 
@@ -35,8 +35,12 @@ class SessionStarter(Protocol):
 class QuestionProvider(Protocol):
     """질문을 제공한다. 사용처: ui.interview.render_interview()."""
 
+    def completion_reason(self, answer_id: str) -> str | None: ...
+
+    def choose_follow_up(self, answer_id: str, choice: str) -> None: ...
+
     def list_questions(self) -> list[Question]:
-        """입력: 없음 / 출력: 기본 질문 10개(첫 항목은 1분 자기소개)."""
+        """입력: 없음 / 출력: 기본 질문 3개(첫 항목은 1분 자기소개)."""
         ...
 
     def next_follow_up(self, answer_id: str) -> Question | None:

@@ -17,7 +17,7 @@ from ui.sample_gateway import SampleSessionGateway
 
 def _gateway() -> SampleSessionGateway:
     gateway = SampleSessionGateway()
-    gateway.start_session(SessionInput(session_id="S-test", target_role="IT 기술영업"))
+    gateway.start_session(SessionInput(target_role="IT 기술영업"))
     return gateway
 
 
@@ -34,10 +34,10 @@ def _answer(gateway, question, raw, confirmed=None, mode="voice"):
     )
 
 
-def test_sample_has_ten_questions_starting_with_self_intro():
+def test_sample_has_three_questions_starting_with_self_intro():
     questions = _gateway().list_questions()
-    assert len(questions) == 10
-    assert questions[0].topic == "자기소개"
+    assert len(questions) == 3
+    assert questions[0].topic == "1분 자기소개"
 
 
 def test_issue_ids_are_new_every_time():
@@ -79,24 +79,27 @@ def test_result_keeps_latest_answer_and_counts_raw_phrases():
     other = _answer(gateway, q02, "저는 일단 선택지를 비교했습니다.")
     for answer in (old, new, other):
         gateway.submit_answer(answer)
-    follow_up = gateway.next_follow_up(new.answer_id)
-    gateway.submit_answer(_answer(gateway, follow_up, "저는 일단 꼬리 답변"))
+    for base in (new, other):
+        parent = base
+        while (question := gateway.next_follow_up(parent.answer_id)) is not None:
+            parent = _answer(gateway, question, "저는 일단 꼬리 답변")
+            gateway.submit_answer(parent)
 
     result = gateway.get_result()
     assert result.selected_answer_ids == (new.answer_id, other.answer_id)
     assert result.completed_questions == 2  # 꼬리질문 답변은 기본 문항 완료 수에 넣지 않는다
-    assert result.total_questions == 10
+    assert result.total_questions == 3
     phrase = result.repeated_phrases[0]
     assert (phrase.phrase, phrase.occurrences, phrase.question_ids) == ("저는 일단", 3, ("Q01", "Q02"))
 
 
-def test_contract_dict_has_exactly_seven_fields():
+def test_contract_dict_includes_input_mode():
     gateway = _gateway()
     answer = _answer(gateway, gateway.list_questions()[0], "원본", confirmed="  확정문  ")
     data = answer.to_contract()
     assert set(data) == {
         "question_id", "attempt_id", "answer_id", "clip_id",
-        "duration_seconds", "raw_transcript", "confirmed_text",
+        "duration_seconds", "raw_transcript", "confirmed_text", "input_mode",
     }
     assert data["confirmed_text"] == "확정문"
     assert data["duration_seconds"] == 12
@@ -118,7 +121,7 @@ def test_feedback_shown_only_when_quote_is_in_confirmed_text():
 
     gateway = _gateway()
     gateway.submit_answer(_answer(gateway, q01, "원본", confirmed="저는 고객 문의를 응대했습니다. 고객의 말을 먼저 듣습니다."))
-    assert [f.answer_id for f in gateway.get_feedback()] == ["A01"]
+    assert gateway.get_feedback() == []  # B 연결 전 샘플 코칭을 실제 답변으로 표시하지 않는다
 
 
 def test_is_follow_up_uses_question_list_not_id_suffix():

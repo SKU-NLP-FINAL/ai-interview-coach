@@ -1,7 +1,7 @@
 """C 화면이 주고받는 도메인 값 객체.
 
 출처:
-- docs/data-contract.md "팀 공통 JSON v1.0" — 필드 이름과 의미를 그대로 따른다.
+- docs/data-contract.md "팀 공통 JSON v2.0" — 필드 이름과 의미를 그대로 따른다.
 - 분담표(개발계획서 첨부) — C의 출력은 "음성 → 교정 가능한 전사 → 확정 답변 이벤트".
 
 D(정현님)의 core/schemas.py가 생기면 이 모듈을 그 스키마로 교체한다.
@@ -21,11 +21,10 @@ class SessionInput:
     """회차 시작 입력 (C → D).
 
     출처: data-contract.md "입력 C → D" 행.
-    필드: session_id(str), target_role(str, 필수), job_description(str | None, 선택).
+    필드: target_role(str, 필수), job_description(str | None, 선택).
     생산: ui.intake.render_intake() / 소비: SessionStarter.start_session()
     """
 
-    session_id: str
     target_role: str
     job_description: str | None = None
 
@@ -82,7 +81,7 @@ class ConfirmedAnswer:
     - duration_seconds: 초 단위.
     - raw_transcript: 원본 전사(반복 표현 집계용, 수정하지 않는다).
     - confirmed_text: 사용자가 교정한 확정문(코칭 인용 검증용).
-    계약 밖 임시 필드(to_contract()에서 제외):
+    입력 경로:
     - input_mode: "voice" | "text". 분담표 "마이크 거부 시 텍스트 입력".
     생산: make_confirmed_answer() / 소비: AnswerRecorder.submit_answer()
     """
@@ -100,12 +99,13 @@ class ConfirmedAnswer:
         """공통 JSON의 answers 항목 dict로 바꾼다.
 
         입력: 없음(self)
-        출력: data-contract.md "답변 C → D"의 7개 키만 가진 dict (snake_case, JSON 직렬화 가능)
+        출력: data-contract.md "답변 C → D"의 8개 키만 가진 dict (snake_case, JSON 직렬화 가능)
         """
         return {
             "question_id": self.question_id,
             "attempt_id": self.attempt_id,
             "answer_id": self.answer_id,
+            "input_mode": self.input_mode,
             "clip_id": self.clip_id,
             "duration_seconds": self.duration_seconds,
             "raw_transcript": self.raw_transcript,
