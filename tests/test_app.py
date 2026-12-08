@@ -302,6 +302,37 @@ def test_results_show_follow_up_order_instead_of_uuid():
     assert not any(UUID_PATTERN.search(str(v)) for v in shown)
 
 
+def test_repeated_phrase_table_shows_follow_up_order_instead_of_uuid():
+    """반복 표현 표 "문항" 칸에도 꼬리질문 UUID가 보이지 않는다(통합 브랜치 반영 후 회귀, 2026-12-09).
+
+    배경: D 집계가 선택된 시도의 꼬리답변 발화까지 세고, 그 질문 ID(uuid4)를 question_ids에 담는다.
+    대상 함수: ui.results.phrase_question_labels(question_ids, answers, topics) → render_results() 반복 표현 표.
+    입력 흐름: Q02 기본 → 꼬리1 → 꼬리2를 모두 음성으로 확정(고정 전사에 "저는 일단" 2회씩) → 면접 종료.
+    출력: 표의 "문항" 칸 = "Q02, Q02 - 꼬리질문 1, Q02 - 꼬리질문 2", UUID 형식 없음.
+    """
+    at = _start_interview()
+    at.button(key="iv_next").click().run()
+    gateway = at.session_state["gateway"]
+
+    def confirm_voice(prefix):
+        """입력: 답변 입력 키 접두어 / 출력: 방금 확정한 answer_id(녹음 업로드 → 고정 전사 → 확정)."""
+        at.audio_input(key=f"{prefix}_audio").upload("answer.wav", make_wav(2.0)).run()
+        at.button(key=f"{prefix}_confirm").click().run()
+        assert not at.exception
+        return gateway.list_answers()[-1].answer_id
+
+    base = confirm_voice("ans_Q02_v0")
+    first = confirm_voice(f"ans_{base}_fu_v0")
+    confirm_voice(f"ans_{first}_fu_v0")
+    at.button(key="iv_finish").click().run()
+    assert not at.exception
+
+    rows = at.table[0].value
+    cell = str(rows.iloc[0]["문항"])
+    assert cell == "Q02, Q02 - 꼬리질문 1, Q02 - 꼬리질문 2"
+    assert not UUID_PATTERN.search(rows.to_string())
+
+
 def test_results_layout_order():
     """결과 화면 배치: 답변별 기록(1분 자기소개 카드 → 나머지 답변) → 여러 답변에서 반복된 표현(하단).
 

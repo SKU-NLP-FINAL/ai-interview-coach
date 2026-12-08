@@ -40,6 +40,35 @@ def test_sample_has_three_questions_starting_with_self_intro():
     assert questions[0].topic == "1분 자기소개"
 
 
+def test_v2_sample_lists_only_base_questions_and_parses_feedback():
+    """PR #2 리뷰(2026-12-09, 정현님) 인수 기준 회귀: #1의 v2 공통 JSON으로 앱이 열리고 꼬리질문이 기본 목록에 섞이지 않는다.
+
+    출처: data-contract "질문 B → D → C"(기본 질문은 follow_up_of가 null), "피드백 B → D → C"(retry_sentence는 null 가능),
+          samples/session.json(#1 docs/team-setup과 동일한 v2 샘플).
+    대상 함수: SampleSessionGateway.__init__ / list_questions / get_result, ui.models.Feedback(**row)
+    입력: 저장소 samples/session.json(꼬리질문 F01~F03 포함)
+    출력: list_questions() = follow_up_of가 null인 Q01~Q03, total_questions 3, feedback 행이 retry_sentence까지 그대로 생성됨
+    """
+    import json
+
+    from ui.models import Feedback
+    from ui.sample_gateway import DEFAULT_SAMPLE_PATH
+
+    data = json.loads(DEFAULT_SAMPLE_PATH.read_text(encoding="utf-8"))
+    follow_up_ids = {q["question_id"] for q in data["questions"] if q["follow_up_of"] is not None}
+    assert follow_up_ids  # v2 샘플에는 꼬리질문이 들어 있다(이 테스트가 의미 있으려면 필요)
+
+    gateway = _gateway()
+    listed = [q.question_id for q in gateway.list_questions()]
+    assert listed == ["Q01", "Q02", "Q03"]
+    assert not follow_up_ids & set(listed)
+    assert gateway.get_result().total_questions == 3
+
+    rows = data["feedback"]
+    feedback = [Feedback(**row) for row in rows]  # retry_sentence 키 때문에 TypeError가 나면 안 된다
+    assert [f.retry_sentence for f in feedback] == [row["retry_sentence"] for row in rows]
+
+
 def test_issue_ids_are_new_every_time():
     gateway = _gateway()
     first = gateway.issue_ids("Q01")

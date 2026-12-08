@@ -11,6 +11,7 @@
 - ui.results.count_status(answer, topics, selected, in_previous_window=) → 카드 캡션의 짧은 집계 표시
 - ui.results.counted_elsewhere_note(answer, topics, selected, counted_questions) → 본문 카드 아래 줄 안내
 - ui.results._render_previous_attempts(...) → st.expander(expanded=...) 호출(3차 리뷰 2026-12-09 1번)
+- ui.results.phrase_question_labels(question_ids, answers, topics) → 반복 표현 표 "문항" 칸(꼬리질문 UUID 비노출)
 """
 
 from __future__ import annotations
@@ -23,9 +24,11 @@ from ui.results import (
     COUNTED_ELSEWHERE_NOTE,
     count_status,
     counted_elsewhere_note,
+    FOLLOW_UP_FALLBACK_LABEL,
     counted_previous_questions,
     is_counted,
     is_excluded,
+    phrase_question_labels,
     split_attempts,
 )
 
@@ -141,6 +144,21 @@ def test_counted_elsewhere_note_only_for_excluded_answer_of_counted_question():
     assert counted_elsewhere_note(_answer("B3", "Q02", "T2"), TOPICS, selected, counted_questions) == COUNTED_ELSEWHERE_NOTE
     assert counted_elsewhere_note(_answer("C1", "Q03", "T3"), TOPICS, selected, counted_questions) is None
     assert counted_elsewhere_note(_answer("B4", "fu-2", "T2"), TOPICS, selected, counted_questions) is None
+
+
+def test_phrase_question_labels_hide_follow_up_uuid():
+    """반복 표현 표 "문항" 칸: 기본 문항 ID는 그대로, 꼬리질문 UUID는 "Q02 - 꼬리질문 n", 모르는 ID는 대체 이름.
+
+    출처: data-contract "결과 D → C"(2026-12-09 갱신, 꼬리답변 발화의 질문 ID 포함), 동욱님 요청(2026-12-08) "UUID 비노출".
+    입력: question_ids = ("Q02", 꼬리1 UUID, 꼬리2 UUID, 모르는 UUID), Q02 기본·꼬리1·꼬리2 답변(같은 시도)
+    출력: "Q02, Q02 - 꼬리질문 1, Q02 - 꼬리질문 2, 꼬리질문"
+    """
+    fu1, fu2 = "11111111-0000-0000-0000-000000000000", "22222222-0000-0000-0000-000000000000"
+    answers = [_answer("B1", "Q02", "T1"), _answer("B2", fu1, "T1"), _answer("B3", fu2, "T1")]
+    unknown = "99999999-0000-0000-0000-000000000000"
+
+    shown = phrase_question_labels(("Q02", fu1, fu2, unknown), answers, TOPICS)
+    assert shown == f"Q02, Q02 - 꼬리질문 1, Q02 - 꼬리질문 2, {FOLLOW_UP_FALLBACK_LABEL}"
 
 
 def _previous_window_script(selected_ids):

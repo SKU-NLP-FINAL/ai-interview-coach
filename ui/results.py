@@ -205,6 +205,27 @@ def answer_labels(answers: Sequence[ConfirmedAnswer], topics: Mapping[str, str])
     return labels
 
 
+def phrase_question_labels(
+    question_ids: Sequence[str], answers: Sequence[ConfirmedAnswer], topics: Mapping[str, str]
+) -> str:
+    """반복 표현 표의 "문항" 칸 문자열을 만든다(순수 함수). 꼬리질문 UUID 대신 "Q02 - 꼬리질문 1"을 쓴다.
+
+    배경: D의 core.session.InterviewSession.get_result()는 선택된 시도의 기본·꼬리답변에서 표현을 세고,
+          실제 발화가 나온 질문 ID(꼬리질문은 uuid4)를 question_ids에 담는다(data-contract "결과 D → C", 2026-12-09 갱신).
+    출처: 동욱님 요청(2026-12-08) "UUID 비노출", PR #2 리뷰 대응(2026-12-09) 중 통합 브랜치 반영으로 발견.
+    연관 함수: answer_labels(answers, topics) → answer_id별 표시 이름, render_results()의 반복 표현 표
+    입력:
+        question_ids: RepeatedPhrase.question_ids(기본 문항 ID 또는 꼬리질문 UUID)
+        answers: ResultProvider.list_answers() 전체(제출 순서) — 꼬리질문 ID의 답변을 찾는 데 쓴다
+        topics: 기본 질문 question_id → topic
+    출력: ", "로 이은 문자열. 기본 문항은 ID 그대로, 꼬리질문은 answer_labels 이름, 답변을 못 찾으면 FOLLOW_UP_FALLBACK_LABEL
+    """
+    labels = answer_labels(answers, topics)
+    by_question = {a.question_id: labels[a.answer_id] for a in answers if is_follow_up(a, topics)}
+    shown = [qid if qid in topics else by_question.get(qid, FOLLOW_UP_FALLBACK_LABEL) for qid in question_ids]
+    return ", ".join(shown)
+
+
 def _render_answer_card(
     answer: ConfirmedAnswer,
     label: str,
@@ -417,7 +438,9 @@ def render_results(
     if result.repeated_phrases:
         st.table(
             [
-                {"표현": p.phrase, "횟수": p.occurrences, "문항": ", ".join(p.question_ids)}
+                # 꼬리질문 UUID는 "Q02 - 꼬리질문 1"로 바꿔 보여 준다(phrase_question_labels)
+                {"표현": p.phrase, "횟수": p.occurrences,
+                 "문항": phrase_question_labels(p.question_ids, all_answers, topics)}
                 for p in result.repeated_phrases
             ],
             alt="여러 답변의 원본 전사에서 반복된 표현과 나온 문항",
