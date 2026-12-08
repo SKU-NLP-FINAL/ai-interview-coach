@@ -46,6 +46,7 @@ def validate(data):
             assert answer["clip_id"] is None and answer["duration_seconds"] == 0
 
     assessments = index_by(data["assessments"], "answer_id")
+    active_bases = set()
     latest_completed = {}
     visited_answers = set()
     visited_questions = set(bases)
@@ -72,7 +73,7 @@ def validate(data):
         status = attempt["status"]
         assert status in ("active", "paused", "completed")
         if status == "paused":
-            assert pending and attempt["end_reason"] == "user_skipped"
+            assert attempt["end_reason"] == "another_attempt_started" or (pending and attempt["end_reason"] == "user_skipped")
         elif status == "completed":
             assert pending is None
             if attempt["end_reason"] == "sufficient":
@@ -82,6 +83,8 @@ def validate(data):
                 assert count == 2 and attempt["end_reason"] == "followup_limit"
             latest_completed[base] = attempt["base_answer_id"]
         else:
+            assert base not in active_bases
+            active_bases.add(base)
             assert attempt["end_reason"] is None
         assert count < 2 or status == "completed"
     assert visited_questions == questions.keys() and visited_answers == answers.keys()
@@ -100,14 +103,15 @@ def validate(data):
     assert set(selected) == set(latest_completed.values())
     assert result["total_questions"] == len(bases)
     assert result["retry_question_id"] is None or result["retry_question_id"] in bases
-    voice = [answers[k] for k in selected if answers[k]["input_mode"] == "voice"]
+    selected_attempts = {answers[k]["attempt_id"] for k in selected}
+    voice = [a for a in answers.values() if a["attempt_id"] in selected_attempts and a["input_mode"] == "voice"]
     total = 0
     for item in result["repeated_phrases"]:
         phrase = item["phrase"]
         assert phrase
         matching = [a for a in voice if phrase in a["raw_transcript"]]
         count = sum(a["raw_transcript"].count(phrase) for a in matching)
-        assert count > 0 and count == item["occurrences"]
+        assert count >= 2 and count == item["occurrences"]
         assert {a["question_id"] for a in matching} == set(item["question_ids"])
         total += count
     return f"OK: {len(bases)} base questions / {len(selected)} completed / {total} phrase occurrences"
