@@ -65,6 +65,29 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.session.get_result()["completed_questions"], 0)
         self.assertEqual(len(self.session.records()["answers"]), 2)
 
+    def test_voice_follow_up_and_replaced_attempt(self):
+        base = self.session.start_attempt("Q01")
+        self.submit(base)
+        first = self.follow(base)
+        retry = self.session.start_attempt("Q01")
+        self.submit(retry)
+        states = self.session.records()["attempts"]
+        self.assertEqual([s["status"] for s in states], ["paused", "active"])
+        with self.assertRaises(ValueError):
+            self.submit(first)
+        self.session.choose_follow_up(base.answer_id, "continue")
+        self.submit(first, "voice")
+        self.session.complete_if_sufficient(first.answer_id, "구체적인 사례를 설명함")
+        self.assertEqual(self.session.records()["attempts"][1]["status"], "paused")
+        self.assertEqual(self.session.get_result(["일단"])["repeated_phrases"], [
+            dict(phrase="일단", occurrences=2, question_ids=[first.question_id])])
+
+    def test_invalid_duration(self):
+        base = self.session.start_attempt("Q01")
+        with self.assertRaises(ValueError):
+            self.session.submit_answer(base, input_mode="voice", raw_transcript="답변",
+                                       confirmed_text="답변", duration_seconds="1")
+
     def test_three_unique_completed_questions(self):
         for question_id in ("Q01", "Q02", "Q03"):
             base = self.session.start_attempt(question_id)

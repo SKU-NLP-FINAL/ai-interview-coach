@@ -5,6 +5,9 @@ from math import isfinite
 from uuid import uuid4
 
 
+BASE_QUESTION_IDS = ("Q01", "Q02", "Q03")
+
+
 @dataclass(frozen=True)
 class AnswerSlot:
     attempt_id: str
@@ -26,9 +29,20 @@ class InterviewSession:
         self._parents = {}
         self._assessments = {}
 
+    def _pause_other_attempts(self, base_id, keep=None):
+        for tid, state in self._attempts.items():
+            if tid == keep or state["status"] != "active":
+                continue
+            slot = self._slots[tid]
+            base_answer = self._answers.get(state["base_answer_id"])
+            question_id = base_answer["question_id"] if base_answer else slot.question_id
+            if question_id == base_id:
+                state.update(status="paused", end_reason="another_attempt_started")
+
     def start_attempt(self, question_id):
-        if question_id not in ("Q01", "Q02", "Q03"):
+        if question_id not in BASE_QUESTION_IDS:
             raise ValueError("기본 문항 ID를 확인하세요.")
+        self._pause_other_attempts(question_id)
         tid = str(uuid4())
         slot = AnswerSlot(tid, question_id, str(uuid4()))
         self._attempts[tid] = dict(attempt_id=tid, base_answer_id=slot.answer_id,
@@ -52,7 +66,8 @@ class InterviewSession:
             raise ValueError("현재 답변할 수 있는 문항을 확인하세요.")
         if not confirmed_text.strip() or not isinstance(raw_transcript, str):
             raise ValueError("원문과 확정문을 확인하세요.")
-        if input_mode not in ("voice", "text") or not isfinite(duration_seconds) or duration_seconds < 0:
+        if (input_mode not in ("voice", "text") or type(duration_seconds) not in (int, float)
+                or duration_seconds < 0 or (isinstance(duration_seconds, float) and not isfinite(duration_seconds))):
             raise ValueError("답변 형식 또는 녹음 시간이 올바르지 않습니다.")
         if input_mode == "text" and (clip_id is not None or duration_seconds != 0):
             raise ValueError("텍스트 입력에는 녹음 정보가 없습니다.")
@@ -114,6 +129,8 @@ class InterviewSession:
         if state["pending_question_id"] != question["question_id"] or choice not in ("skip", "continue"):
             raise ValueError("대기 중인 꼬리질문과 선택을 확인하세요.")
         paused = choice == "skip"
+        if not paused:
+            self._pause_other_attempts(question["follow_up_of"], keep=slot.attempt_id)
         state.update(status="paused" if paused else "active",
                      end_reason="user_skipped" if paused else None)
         self._assessments[parent_answer_id]["choice"] = choice
@@ -129,22 +146,25 @@ class InterviewSession:
                              questions=[q for q, _ in self._followups.values()]))
 
     def get_result(self, phrases=(), retry_question_id=None):
-        if retry_question_id not in (None, "Q01", "Q02", "Q03"):
+        if retry_question_id is not None and retry_question_id not in BASE_QUESTION_IDS:
             raise ValueError("재연습 추천은 기본 문항을 지정하세요.")
         selected = {}
         for state in self._attempts.values():
             if state["status"] == "completed":
                 answer = self._answers[state["base_answer_id"]]
                 selected[answer["question_id"]] = answer
+        selected_attempts = {a["attempt_id"] for a in selected.values()}
+        voice_answers = [a for a in self._answers.values()
+                         if a["attempt_id"] in selected_attempts and a["input_mode"] == "voice"]
         repeated = []
         for phrase in dict.fromkeys(phrases):
             if not phrase:
                 continue
-            counts = {qid: a["raw_transcript"].count(phrase) for qid, a in selected.items()
-                      if a["input_mode"] == "voice" and phrase in a["raw_transcript"]}
+            counts = {a["question_id"]: a["raw_transcript"].count(phrase) for a in voice_answers
+                      if phrase in a["raw_transcript"]}
             occurrences = sum(counts.values())
             if occurrences >= 2:
                 repeated.append(dict(phrase=phrase, occurrences=occurrences, question_ids=list(counts)))
         return dict(selected_answer_ids=[a["answer_id"] for a in selected.values()],
-                    completed_questions=len(selected), total_questions=3,
+                    completed_questions=len(selected), total_questions=len(BASE_QUESTION_IDS),
                     repeated_phrases=repeated, retry_question_id=retry_question_id)
