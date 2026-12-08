@@ -2,7 +2,7 @@
 
 자연어처리 기말 프로젝트 · 2026년 12월 1일~14일 · 경철님, 석현님, 동욱님, 정현님
 
-사용자가 자기소개서 PDF와 지원 직무를 입력하면 기본 질문 3개를 준비한다. 순서는 1분 자기소개, 지원 동기, 강점과 약점이다. 기본 문항마다 꼬리질문을 최대 두 개 진행한다. 사용자는 질문별로 음성을 녹음하거나 텍스트로 답한다. 결과에서 자신의 영상을 다시 보고, 첫 문장을 어떻게 바꿀지와 여러 답변에서 어떤 표현을 반복했는지 확인한다.
+사용자가 자기소개서 PDF와 지원 직무를 입력하면 기본 질문 10개를 준비한다. 공통 3문항 뒤에 PDF 근거 질문 7개를 배치한다. 기본 문항마다 꼬리질문을 최대 두 개 진행한다. 사용자는 질문별로 음성을 녹음하거나 텍스트로 답한다. 결과에서 자신의 영상을 다시 보고, 첫 문장을 어떻게 바꿀지와 여러 답변에서 어떤 표현을 반복했는지 확인한다.
 
 ## 처음 실행하기
 
@@ -12,14 +12,14 @@
 python3 scripts/check_sample.py
 ```
 
-예상 출력은 `OK: 3 base questions / 1 completed / 2 phrase occurrences`이다. 샘플에는 완료한 첫 시도와 중간에 보류한 재연습이 들어 있다. 앱 실행 명령과 실제 모델 설정은 최초 Streamlit 앱 PR에서 추가한다.
+예상 출력은 `OK: 10 base questions / 1 completed / 2 phrase occurrences`이다. 샘플에는 완료한 첫 시도와 중간에 보류한 재연습이 들어 있다. 앱 실행 명령과 실제 모델 설정은 최초 Streamlit 앱 PR에서 추가한다.
 
 ## 역할과 모듈 경계
 
 | 담당 | 구현할 모듈 경로 | 다른 파트에 전달하는 값 |
 |---|---|---|
 | A 경철님 | services/portfolio.py | PDF 페이지 목록과 확인된 자기소개서 인용. 근거가 된 페이지는 1부터 센다. |
-| B 석현님 | services/questions.py, services/feedback.py | 직무와 A의 근거를 반영한 질문 3개. 답변별 강점, 개선점, 확정 전사문의 실제 인용. |
+| B 석현님 | services/questions.py, services/feedback.py | 직무와 A의 근거를 반영한 질문 10개. 답변별 강점, 개선점, 확정 전사문의 실제 인용. |
 | C 동욱님 | app.py, ui/, services/speech.py | 카메라·마이크 녹화, 원본 전사와 교정 화면, 확정 답변 이벤트. D의 결과를 받아 영상·코칭·다시 연습 화면을 표시한다. |
 | D 정현님 | core/session.py, core/schemas.py, evals/ | 세션·시도·답변 ID, 함수 호출 연결, 반복 표현 집계, 결과 화면용 데이터. 중복 확정과 재연습 기록을 관리한다. |
 
@@ -32,7 +32,7 @@ python3 scripts/check_sample.py
 | 작성자 | 첫 기능 브랜치 예시 | PR에서 확인할 결과 | 추천 리뷰어 |
 |---|---|---|---|
 | 경철님 | feat/pdf-evidence | 원문 근거와 페이지 번호가 연결된다. | 석현님 |
-| 석현님 | feat/interview-coaching | 근거에서 질문 3개를 생성하고 확정 발언을 인용해 코칭한다. | 정현님 |
+| 석현님 | feat/interview-coaching | 공통 3개에 더할 맞춤 질문 7개를 생성하고 확정 발언을 인용해 코칭한다. | 정현님 |
 | 동욱님 | feat/video-answer | 기본·꼬리 답변을 녹음하고 전사를 수정·확정한다. 마이크 거부 시 텍스트로 진행한다. 영상 촬영·재생은 후속 PR에서 확인한다. | 정현님 |
 | 정현님 | feat/session-results | 답변과 영상을 연결하고 반복 표현 집계와 재연습 결과를 반환한다. | 동욱님 |
 
@@ -81,13 +81,13 @@ git push -u origin feat/pdf-evidence
 3. **상호 리뷰** — 작성자 외 1명이 확인한다. 공통 JSON이 바뀌면 그 필드를 읽는 담당자를 리뷰어로 지정하고 샘플·계약·검증기를 함께 수정한다. 수정 요청은 같은 브랜치에 추가 커밋으로 반영한다.
 4. **충돌 해결** — 충돌이 생기면 작성자가 작업 브랜치에서 `git fetch origin`, `git merge origin/develop`을 실행하고 충돌 파일을 두 담당자가 함께 확인한다. 해결한 파일을 add·commit하고 검증 뒤 같은 브랜치에 push한다.
 5. **기능 병합** — 승인과 검증이 끝나면 작성자가 자신의 PR을 develop에 병합한다. 네 명 모두 작성·리뷰·병합에 참여한다. 다음 작업은 최신 develop에서 분기한다.
-6. **시연·제출 병합** — 정현님은 develop에서 ‘PDF → 질문 3개 → 녹화 → 인용 피드백 → 재생’을 점검한다. develop → main 릴리스 PR에 기능 PR 링크와 시연 결과를 적고 타 팀원 승인 후 Create a merge commit으로 병합한다. 진행 중 오류는 fix 브랜치에서 수정하고 develop으로 먼저 병합한다.
+6. **시연·제출 병합** — 정현님은 develop에서 ‘PDF → 질문 10개 → 녹화 → 인용 피드백 → 재생’을 점검한다. develop → main 릴리스 PR에 기능 PR 링크와 시연 결과를 적고 타 팀원 승인 후 Create a merge commit으로 병합한다. 진행 중 오류는 fix 브랜치에서 수정하고 develop으로 먼저 병합한다.
 
 실제 PDF·영상·전사문은 private_inputs/ 또는 recordings/에 두며 API 키는 로컬 .env 또는 .streamlit/secrets.toml에 둔다.
 
 ## 첫 통합 목표
 
-샘플 PDF로 세 기본 문항을 준비하고, Q01의 기본·꼬리 답변을 음성 또는 텍스트로 확정한다. 같은 문항을 다시 연습하다 보류해도 첫 완료 결과와 진행률 1/3이 유지되는지 확인한다. 이후 나머지 문항과 회차 집계, 재연습을 연결해 12월 14일 GitHub 코드·PPT·3분 이내 시연 영상을 제출한다.
+샘플 PDF로 기본 10문항을 준비하고, Q01의 기본·꼬리 답변을 음성 또는 텍스트로 확정한다. 같은 문항을 다시 연습하다 보류해도 첫 완료 결과와 진행률 1/10이 유지되는지 확인한다. 이후 나머지 문항과 회차 집계, 재연습을 연결해 12월 14일 GitHub 코드·PPT·3분 이내 시연 영상을 제출한다.
 
 ## 로컬 REST API로 실행하기
 
@@ -103,11 +103,11 @@ uv run uvicorn api.app:app --host 127.0.0.1 --port 8011
 INTERVIEW_API_URL=http://127.0.0.1:8011 uv run streamlit run app.py --server.port 8511
 ```
 
-API 문서는 http://127.0.0.1:8011/docs 에서 열 수 있다. 환경 변수를 생략하면 기존 단일 프로세스 모드로 실행된다. API는 단일 워커 메모리에 회차와 PDF를 보관한다. 서버 재시작 후 새 회차를 시작한다. 질문과 판단에는 B 연결 전 샘플을 사용한다.
+API 문서는 http://127.0.0.1:8011/docs 에서 열 수 있다. 환경 변수를 생략하면 기존 단일 프로세스 모드로 실행된다. API는 단일 워커 메모리에 회차와 PDF를 보관한다. 서버 재시작 후 새 회차를 시작한다. PDF를 첨부하면 질문 생성 서버의 OPENAI_API_KEY로 PDF를 OpenAI에 보내 맞춤 질문 7개를 생성한다. 기본 모델은 gpt-4.1-mini이며 OPENAI_QUESTION_MODEL로 변경할 수 있다. PDF 없이 시작하면 고정 샘플로 연습한다. 꼬리질문과 충분성 판단은 B 연결 전 샘플이다. 기본 문항 완료 수는 10개까지, 한 번씩 진행할 때 전체 질문 수는 최대 30개다.
 
 | 요청 | 기능 |
 |---|---|
-| POST /sessions | 폼으로 target_role, 선택 job_description·pdf를 받고 회차와 기본 3문항 반환 |
+| POST /sessions | 폼으로 target_role, 선택 job_description·pdf를 받고 회차와 기본 10문항 반환 |
 | POST /sessions/{sid}/attempts | question_id를 받아 새 시도와 기본 답변 ID 발급 |
 | PUT /sessions/{sid}/attempts/{tid}/answers/{aid} | 발급된 답변 확정. 동일 내용 재전송은 saved=false, 확정 내용 변경은 409 |
 | POST /sessions/{sid}/attempts/{tid}/answers/{aid}/assessment | 판단 이유·다음 질문과 슬롯 또는 완료 결과 반환. 동일 요청 처리 중에는 202, 완료 후에는 기존 응답 반환 |

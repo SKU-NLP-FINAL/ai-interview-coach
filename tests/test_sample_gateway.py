@@ -34,9 +34,9 @@ def _answer(gateway, question, raw, confirmed=None, mode="voice"):
     )
 
 
-def test_sample_has_three_questions_starting_with_self_intro():
+def test_sample_has_ten_questions_starting_with_self_intro():
     questions = _gateway().list_questions()
-    assert len(questions) == 3
+    assert len(questions) == 10
     assert questions[0].topic == "1분 자기소개"
 
 
@@ -75,22 +75,25 @@ def test_result_keeps_latest_answer_and_counts_raw_phrases():
     gateway = _gateway()
     q01, q02 = gateway.list_questions()[:2]
     old = _answer(gateway, q01, "저는 일단 첫 시도입니다.")
+    gateway.submit_answer(old)
     new = _answer(gateway, q01, "저는 일단 다시 답합니다. 저는 일단 경청합니다.", confirmed="다시 답합니다.")
     other = _answer(gateway, q02, "저는 일단 선택지를 비교했습니다.")
-    for answer in (old, new, other):
+    for answer in (new, other):
         gateway.submit_answer(answer)
+    matched_ids = ["Q01", "Q02"]
     for base in (new, other):
         parent = base
         while (question := gateway.next_follow_up(parent.answer_id)) is not None:
+            matched_ids.append(question.question_id)
             parent = _answer(gateway, question, "저는 일단 꼬리 답변")
             gateway.submit_answer(parent)
 
     result = gateway.get_result()
     assert result.selected_answer_ids == (new.answer_id, other.answer_id)
     assert result.completed_questions == 2  # 꼬리질문 답변은 기본 문항 완료 수에 넣지 않는다
-    assert result.total_questions == 3
+    assert result.total_questions == 10
     phrase = result.repeated_phrases[0]
-    assert (phrase.phrase, phrase.occurrences, phrase.question_ids) == ("저는 일단", 3, ("Q01", "Q02"))
+    assert (phrase.phrase, phrase.occurrences, phrase.question_ids) == ("저는 일단", 6, tuple(matched_ids))
 
 
 def test_contract_dict_includes_input_mode():

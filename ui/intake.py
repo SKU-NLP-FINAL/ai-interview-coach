@@ -23,7 +23,7 @@ def render_intake() -> IntakeSubmission | None:
     연결: app.py가 결과를 SessionStarter.start_session()에 넘긴다.
     """
     st.title("자기소개서 기반 AI 모의면접")
-    st.caption("지원 직무와 자기소개서로 기본 질문 3개를 준비하고, 질문마다 답변을 연습합니다.")
+    st.caption("지원 직무와 자기소개서로 기본 질문 10개를 준비하고, 질문마다 답변을 연습합니다.")
 
     with st.form("intake_form"):
         role = st.text_input("지원 직무", key="intake_role", placeholder="예: IT 기술영업")
@@ -36,7 +36,7 @@ def render_intake() -> IntakeSubmission | None:
         submitted = st.form_submit_button("질문 준비", type="primary", icon=":material/arrow_forward:")
 
     # TODO(A 연결): A의 페이지 목록을 받아 페이지별 미리보기와 누락 보완 편집을 이 자리에 둔다.
-    st.info("PDF 페이지 미리보기와 누락 보완은 PDF 분석(A) 연결 후 제공됩니다. 지금은 샘플 질문으로 진행합니다.")
+    st.info("PDF 페이지 미리보기와 누락 보완은 PDF 분석(A) 연결 후 제공됩니다. PDF를 첨부하면 OpenAI에 전송해 맞춤 질문 7개를 생성합니다. PDF 없이 시작하면 샘플 질문으로 연습합니다.")
 
     if not submitted:
         return None

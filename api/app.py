@@ -12,7 +12,7 @@ from ui.sample_gateway import SampleSessionGateway
 
 
 class StartAttempt(BaseModel):
-    question_id: Literal["Q01", "Q02", "Q03"]
+    question_id: str = Field(pattern=r"^Q(0[1-9]|10)$")
 
 
 class AnswerBody(BaseModel):
@@ -55,14 +55,18 @@ def session_for(sid):
 
 
 @app.post("/sessions", status_code=201)
-async def start_session(target_role: Annotated[str, Form()], job_description: Annotated[str | None, Form()] = None,
+def start_session(target_role: Annotated[str, Form()], job_description: Annotated[str | None, Form()] = None,
                         pdf: Annotated[UploadFile | None, File()] = None):
     if not target_role.strip():
         raise HTTPException(422, "지원 직무를 입력하세요.")
     gateway = SampleSessionGateway()
-    sid = gateway.start_session(SessionInput(target_role.strip(), job_description))
-    sessions[sid] = Session(gateway, await pdf.read() if pdf else None)
-    return {"session_id": sid, "questions": gateway.list_questions()}
+    attachment = pdf.file.read() if pdf else None
+    try:
+        sid = gateway.start_session(SessionInput(target_role.strip(), job_description), attachment)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    sessions[sid] = Session(gateway, attachment)
+    return {"session_id": sid, "questions": gateway.list_questions(), "evidence": gateway.evidence}
 
 
 @app.post("/sessions/{sid}/attempts", status_code=201)

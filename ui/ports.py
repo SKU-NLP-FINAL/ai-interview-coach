@@ -40,7 +40,7 @@ class QuestionProvider(Protocol):
     def choose_follow_up(self, answer_id: str, choice: str) -> None: ...
 
     def list_questions(self) -> list[Question]:
-        """입력: 없음 / 출력: 기본 질문 3개(첫 항목은 1분 자기소개)."""
+        """입력: 없음 / 출력: 기본 질문 10개(첫 항목은 1분 자기소개)."""
         ...
 
     def next_follow_up(self, answer_id: str) -> Question | None:

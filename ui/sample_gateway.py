@@ -1,5 +1,8 @@
 """Streamlit adapter for D's session, using sample questions until B is connected."""
 import json
+import os
+
+from services.portfolio_questions import generate_questions
 from dataclasses import asdict
 from pathlib import Path
 
@@ -10,14 +13,25 @@ DEFAULT_SAMPLE_PATH = Path(__file__).resolve().parents[1] / "samples" / "session
 
 
 class SampleSessionGateway:
-    def __init__(self, sample_path=DEFAULT_SAMPLE_PATH):
+    def __init__(self, sample_path=DEFAULT_SAMPLE_PATH, api_key=None):
         data = json.loads(Path(sample_path).read_text(encoding="utf-8"))
         self.bases = {q["question_id"]: Question(q["question_id"], q["topic"], q["text"],
                                                  tuple(q["evidence_ids"]))
                       for q in data["questions"] if q["follow_up_of"] is None}
+        self.sample_bases = self.bases.copy()
+        self.sample_evidence = data["evidence"]
+        self.api_key = api_key
         self.phrases = [p["phrase"] for p in data["result"]["repeated_phrases"]]
 
     def start_session(self, session_input, pdf_bytes=None):
+        self.bases = self.sample_bases.copy()
+        self.sample_mode = pdf_bytes is None
+        self.evidence = self.sample_evidence
+        if pdf_bytes is not None:
+            questions, self.evidence = generate_questions(pdf_bytes, session_input.target_role,
+                                                         session_input.job_description,
+                                                         self.api_key or os.getenv("OPENAI_API_KEY"))
+            self.bases.update((q.question_id, q) for q in questions)
         self.session = InterviewSession(session_input.target_role, session_input.job_description)
         self.slots = {}
         return self.session.session_id
@@ -49,7 +63,7 @@ class SampleSessionGateway:
         base = next(a for a in records["answers"] if a["answer_id"] == state["base_answer_id"])
         index = int(base["answer_id"] != answer_id)
         # Fixed B fixtures exercise both outcomes without an API key.
-        if index and base["question_id"] == "Q01":
+        if self.sample_mode and index and base["question_id"] == "Q01":
             self.session.complete_if_sufficient(answer_id, "샘플 판단: 자기소개에서 맡은 역할과 행동을 설명했습니다.")
             return None
         prompt = ("그 경험에서 본인이 직접 맡은 일은 무엇인가요?",

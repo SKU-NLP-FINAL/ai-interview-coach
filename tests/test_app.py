@@ -74,7 +74,7 @@ def test_text_answer_confirm_once_then_follow_up_and_results():
     at.button(key="iv_finish").click().run()
     assert not at.exception
     assert at.session_state["stage"] == "results"
-    assert at.metric[0].value == "1 / 3"
+    assert at.metric[0].value == "1 / 10"
 
 
 def test_voice_answer_is_transcribed_and_editable():

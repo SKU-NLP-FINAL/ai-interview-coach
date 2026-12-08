@@ -1,5 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from types import SimpleNamespace
+
+from services import portfolio_questions as portfolio
 
 from fastapi.testclient import TestClient
 
@@ -9,12 +12,25 @@ from api.app import app, sessions
 def test_session_http_contract(monkeypatch):
     client = TestClient(app)
     attachment = b"%PDF-1.4 test"
+    def parse(**kwargs):
+        assert kwargs["input"][0]["content"][0]["file_data"].startswith("data:application/pdf;base64,")
+        questions = [portfolio.PortfolioPrompt(question=f"프로젝트 경험 {i}?", page=1, quote="서비스 시연")
+                     for i in range(7)]
+        return SimpleNamespace(output_parsed=portfolio.PortfolioSet(questions=questions))
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr(portfolio, "OpenAI", lambda **kw: SimpleNamespace(responses=SimpleNamespace(parse=parse)))
     created = client.post("/sessions", data={"target_role": "기술영업"},
                           files={"pdf": ("sample.pdf", attachment, "application/pdf")})
     assert created.status_code == 201
     sid = created.json()["session_id"]
     assert sessions[sid].pdf == attachment
     root = f"/sessions/{sid}"
+    questions = created.json()["questions"]
+    assert len(questions) == 10 and questions[-1]["text"] == "프로젝트 경험 6?"
+    assert questions[-1]["evidence_ids"] == [created.json()["evidence"][-1]["evidence_id"]]
+    assert client.post(root + "/attempts", json={"question_id": "Q10"}).status_code == 201
+    assert client.post(root + "/attempts", json={"question_id": "Q11"}).status_code == 422
     ids = client.post(root + "/attempts", json={"question_id": "Q01"}).json()
     attempt = root + "/attempts/" + ids["attempt_id"]
     answer = attempt + "/answers/" + ids["answer_id"]

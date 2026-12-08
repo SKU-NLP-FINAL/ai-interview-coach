@@ -15,13 +15,18 @@ class HttpSessionGateway:
         self.decisions = {}
 
     def request(self, method, path, **kwargs):
-        response = requests.request(method, self.base_url + path, timeout=30, **kwargs)
+        response = requests.request(method, self.base_url + path, timeout=kwargs.pop("timeout", 30), **kwargs)
         response.raise_for_status()
         return response
 
     def start_session(self, session_input, pdf_bytes=None):
         files = {"pdf": ("portfolio.pdf", pdf_bytes, "application/pdf")} if pdf_bytes is not None else None
-        data = self.request("POST", "/sessions", data=asdict(session_input), files=files).json()
+        try:
+            data = self.request("POST", "/sessions", data=asdict(session_input), files=files, timeout=100).json()
+        except requests.HTTPError as exc:
+            if exc.response.status_code == 422:
+                raise ValueError(str(exc.response.json()["detail"])) from exc
+            raise
         self.path = "/sessions/" + data["session_id"]
         self.questions = [Question(**q) for q in data["questions"]]
         self.attempts.clear()

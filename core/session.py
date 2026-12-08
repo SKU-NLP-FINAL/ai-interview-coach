@@ -5,7 +5,7 @@ from math import isfinite
 from uuid import uuid4
 
 
-BASE_QUESTION_IDS = ("Q01", "Q02", "Q03")
+BASE_QUESTION_IDS = tuple(f"Q{i:02}" for i in range(1, 11))
 
 
 @dataclass(frozen=True)

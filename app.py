@@ -55,7 +55,7 @@ def build_transcriber(api_key: str | None, model: str) -> Transcriber:
 def build_gateway() -> SessionGateway:
     """입력: 없음 / 출력: D 연동 구현. D 세션 저장과 샘플 질문을 연결한다."""
     url = os.environ.get("INTERVIEW_API_URL")
-    return HttpSessionGateway(url) if url else SampleSessionGateway()
+    return HttpSessionGateway(url) if url else SampleSessionGateway(api_key=read_setting("OPENAI_API_KEY"))
 
 
 def go_to(stage: str) -> None:
@@ -93,7 +93,12 @@ stage = st.session_state["stage"]
 if stage == "intake":
     submission = render_intake()
     if submission is not None:
-        st.session_state["session_id"] = gateway.start_session(submission.session_input, submission.pdf_bytes)
+        try:
+            with st.spinner("면접 질문을 준비하고 있습니다."):
+                st.session_state["session_id"] = gateway.start_session(submission.session_input, submission.pdf_bytes)
+        except ValueError as exc:
+            st.error(str(exc))
+            st.stop()
         st.session_state["session_input"] = submission.session_input
         st.session_state["pdf_bytes"] = submission.pdf_bytes  # TODO(A 연결): services/portfolio.py로 전달
         go_to("interview")
