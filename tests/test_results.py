@@ -10,6 +10,7 @@
 - ui.results.counted_previous_questions(previous, topics, selected) → 이전 시도가 집계되는 문항 ID(창 펼침 근거)
 - ui.results.count_status(answer, topics, selected, in_previous_window=) → 카드 캡션의 짧은 집계 표시
 - ui.results.counted_elsewhere_note(answer, topics, selected, counted_questions) → 본문 카드 아래 줄 안내
+- ui.results.previous_attempt_count(previous, topics) → 이전 시도 창 제목 건수(꼬리 답변 제외)
 - ui.results._render_previous_attempts(...) → st.expander(expanded=...) 호출(3차 리뷰 2026-12-09 1번)
 - ui.results.phrase_question_labels(question_ids, answers, topics) → 반복 표현 표 "문항" 칸(꼬리질문 UUID 비노출)
 """
@@ -29,6 +30,7 @@ from ui.results import (
     is_counted,
     is_excluded,
     phrase_question_labels,
+    previous_attempt_count,
     split_attempts,
 )
 
@@ -114,6 +116,19 @@ def test_counted_previous_questions_decides_expander():
 
     assert counted_previous_questions(previous, TOPICS, {"B1"}) == {"Q02"}
     assert counted_previous_questions(previous, TOPICS, set()) == set()
+
+
+def test_previous_attempt_count_ignores_follow_ups():
+    """이전 시도 창 제목 건수는 기본 답변(=시도)만 센다(동욱님 결정 2026-12-09 "기본 답변만 세기").
+
+    입력: 이전 시도 [Q01 기본(T1), Q01 기본(T2), 꼬리1(T2)] / 빈 목록 / 꼬리 답변만
+    출력: 2 / 0 / 0
+    """
+    previous = [_answer("A1", "Q01", "T1"), _answer("A2", "Q01", "T2"), _answer("A3", "fu-1", "T2")]
+
+    assert previous_attempt_count(previous, TOPICS) == 2
+    assert previous_attempt_count([], TOPICS) == 0
+    assert previous_attempt_count([_answer("A3", "fu-1", "T2")], TOPICS) == 0
 
 
 def test_count_status_covers_main_and_previous_window():

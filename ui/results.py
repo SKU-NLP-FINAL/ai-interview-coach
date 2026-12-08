@@ -117,6 +117,19 @@ def counted_previous_questions(
     return {a.question_id for a in previous if is_counted(a, topics, selected)}
 
 
+def previous_attempt_count(previous: Sequence[ConfirmedAnswer], topics: Mapping[str, str]) -> int:
+    """이전 시도 창 제목의 "N건"에 쓸 시도 수를 센다(순수 함수). 꼬리 답변은 세지 않는다.
+
+    한 시도에는 기본 답변이 하나뿐이므로(data-contract "한 기본 문항의 연속 대화는 같은 시도 ID를 쓴다") 기본 답변 수가
+    곧 시도 수다. 꼬리 답변까지 세면 "이전 시도 2번"이 "3건"으로 보였다.
+    출처: 브라우저 결과 화면 확인(2026-12-09), 동욱님 결정 "기본 답변만 세기".
+    연관 함수: split_attempts() → previous, is_follow_up(), _render_previous_attempts() → 창 제목
+    입력: previous(이전 시도 답변), topics(기본 질문 question_id → topic)
+    출력: 이전 시도의 기본 답변 수(0 이상 정수)
+    """
+    return sum(not is_follow_up(a, topics) for a in previous)
+
+
 def count_status(
     answer: ConfirmedAnswer,
     topics: Mapping[str, str],
@@ -352,7 +365,8 @@ def _render_previous_attempts(
     집계에 쓰이는 이전 시도가 있으면(다시 답한 시도가 아직 미완료) 숨기지 않도록 창을 펼쳐 두고, 그 카드에 "집계 반영"을 붙인다.
     출처: 동욱님 요청(2026-12-09) "답변 시도에 대한 저장을 어디서 확인할 수 있는지 안내하는 창",
           data-contract "재연습과 실패 처리"(이전 답변은 D에 남는다), "결과 D → C"(최신 완료 시도), 코드 리뷰(2026-12-09) 1·2번.
-    연관 함수: split_attempts() → previous, counted_previous_questions() → 펼침 여부, answer_labels() → 카드 제목,
+    연관 함수: split_attempts() → previous, counted_previous_questions() → 펼침 여부, previous_attempt_count() → 창 제목 건수,
+              answer_labels() → 카드 제목,
               count_status() → 집계 표시, _render_answer_card()
     입력:
         previous: 이전 시도 답변(제출 순서)
@@ -366,7 +380,8 @@ def _render_previous_attempts(
         return
     labels = answer_labels(previous, topics)
     expanded = bool(counted_previous_questions(previous, topics, selected))
-    with st.expander(f"이전 시도 {len(previous)}건 보기", icon=":material/history:", expanded=expanded):
+    count = previous_attempt_count(previous, topics)  # 꼬리 답변은 빼고 시도 수만 센다
+    with st.expander(f"이전 시도 {count}건 보기", icon=":material/history:", expanded=expanded):
         st.caption(PREVIOUS_ATTEMPTS_NOTICE)
         for answer in previous:
             _render_answer_card(answer, labels[answer.answer_id],

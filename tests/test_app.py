@@ -423,7 +423,7 @@ def test_results_keep_counted_previous_attempt_visible_after_unfinished_retry():
     assert [c.value for c in card.caption[:2]] == ["0초 · 텍스트 · 집계 제외", COUNTED_ELSEWHERE_NOTE]
 
     expander = at.expander[0]
-    assert expander.label == "이전 시도 3건 보기"
+    assert expander.label == "이전 시도 1건 보기"  # 이전 시도 1번(기본 1 + 꼬리 2) → 꼬리 답변은 세지 않는다
     assert any(c.value == PREVIOUS_ATTEMPTS_NOTICE for c in expander.caption)
     assert expander.get_by_key(f"res_card_{base}").caption[0].value == "0초 · 텍스트 · 집계 반영"
     for follow_up in (first, second):
