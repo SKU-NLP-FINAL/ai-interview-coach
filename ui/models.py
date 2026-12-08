@@ -117,15 +117,17 @@ class ConfirmedAnswer:
 class Feedback:
     """문항별 코칭 한 건 (B → D → C).
 
-    출처: data-contract.md "코칭 B → D → C" — answer_id, quote, strength, improvement.
+    출처: data-contract.md "피드백 B → D → C" — answer_id, quote, strength, improvement, retry_sentence.
     quote는 해당 confirmed_text의 연속 구절이다.
-    소비: ui.results.render_results()
+    retry_sentence: 재연습 문장(개발계획서 2쪽 "재연습 문장"). 계약상 근거가 부족하면 null → None.
+    소비: ui.results.render_results(), ui.results._render_intro_card()
     """
 
     answer_id: str
     quote: str
     strength: str
     improvement: str
+    retry_sentence: str | None = None
 
 
 @dataclass(frozen=True)

@@ -14,8 +14,9 @@ import streamlit as st
 
 from services.speech import Transcriber
 from ui.answer_input import render_answer_input
-from ui.models import Question
+from ui.models import ConfirmedAnswer, Question
 from ui.ports import AnswerRecorder, QuestionProvider, SessionGateway
+from ui.self_intro import SELF_INTRO_SECONDS, self_intro_question, time_status
 
 INDEX_KEY = "iv_index"
 
@@ -24,6 +25,20 @@ def _move(delta: int, total: int) -> None:
     """[콜백] 문항 이동. 입력: delta(+1/-1), total(문항 수) / 출력: 없음(st.session_state[INDEX_KEY] 변경)."""
     current = st.session_state.get(INDEX_KEY, 0)
     st.session_state[INDEX_KEY] = min(max(current + delta, 0), total - 1)
+
+
+def position_label(question_id: str, depth: int, *, paused: bool = False, completed: bool = False) -> str:
+    """사이드바에 보여 줄 현재 위치 라벨을 만든다(순수 함수). 회차 UUID 대신 사용자가 알아볼 수 있는 위치를 보여 준다.
+
+    출처: 동욱님 요청(2026-12-08) "회차 신호 대신 질문-몇번째 꼬리 질문", data-contract "완료와 보류"(꼬리질문은 시도당 최대 2개).
+    연관 함수: render_interview()가 문항 카드·꼬리질문 루프에서 부르고, 그 반환값을 app.py가 사이드바에 표시한다.
+    입력: question_id(기본 질문 ID), depth(0=기본 질문, 1·2=꼬리질문 순번), paused(보류 중), completed(문항 완료)
+    출력: "Q01 - 기본 질문" / "Q01 - 꼬리질문 1" / "Q01 - 꼬리질문 2 (보류)" / "Q01 - 완료"
+    """
+    if completed:
+        return f"{question_id} - 완료"
+    label = f"{question_id} - 기본 질문" if depth == 0 else f"{question_id} - 꼬리질문 {depth}"
+    return f"{label} (보류)" if paused else label
 
 
 def _follow_up_for(answer_id: str, provider: QuestionProvider) -> Question | None:
@@ -37,6 +52,34 @@ def _follow_up_for(answer_id: str, provider: QuestionProvider) -> Question | Non
     return st.session_state[cache_key]
 
 
+def _render_intro_header(question: Question) -> None:
+    """1분 자기소개 문항을 일반 문항과 구별되게 보여 준다.
+
+    출처: 개발계획서 1쪽 "2 질문 준비"(1번은 1분 자기소개).
+    연관 함수: ui.self_intro.self_intro_question()이 고른 문항일 때 render_interview()가 부른다.
+    입력: question — 1분 자기소개 Question / 출력: 없음(제목·배지·안내 표시)
+    """
+    st.subheader(f"{question.question_id} · {question.topic}", icon=":material/timer:")
+    st.badge(f"권장 {SELF_INTRO_SECONDS}초", icon=":material/schedule:", color="blue")
+    st.markdown(question.text)
+    st.caption("지원 직무와 강점을 담아 1분 안에 소개해 보세요.")
+
+
+def _render_intro_check(answer: ConfirmedAnswer) -> None:
+    """확정한 1분 자기소개의 답변 시간을 바로 보여 준다. (첫 문장 표시는 동욱님 요청으로 제거, 2026-12-08)
+
+    출처: 개발계획서 2쪽 "문항별 결과 예시"(58초).
+    연관 함수: ui.answer_input.render_answer_input()이 돌려준 확정 답변,
+    ui.self_intro.time_status(seconds) → (라벨, 색)
+    입력: answer — 1분 자기소개의 확정 ConfirmedAnswer / 출력: 없음(시간 배지 또는 텍스트 답변 안내)
+    """
+    if answer.input_mode == "voice":
+        label, color = time_status(answer.duration_seconds)
+        st.badge(f"답변 시간 {answer.duration_seconds}초 · {label}", icon=":material/timer:", color=color)
+    else:
+        st.caption("텍스트 답변 · 시간 측정 없음")
+
+
 def render_interview(
     provider: SessionGateway,
     recorder: AnswerRecorder,
@@ -44,7 +87,7 @@ def render_interview(
     clip_store: MutableMapping[str, bytes],
     *,
     on_finish: Callable[[], None],
-) -> None:
+) -> str | None:
     """면접 진행 화면을 그린다.
 
     입력:
@@ -53,26 +96,35 @@ def render_interview(
         transcriber: Transcriber
         clip_store: clip_id → 녹음 바이트 저장소
         on_finish: "면접 종료"를 누르면 부를 콜백(app.py가 결과 화면으로 전환)
-    출력: 없음(화면)
+    출력: 현재 위치 라벨(position_label 결과, 예: "Q01 - 꼬리질문 1") — app.py가 사이드바에 표시.
+          질문이 없으면 None
     """
     questions = provider.list_questions()
     if not questions:
         st.error("준비된 질문이 없습니다.", title="질문을 불러오지 못했습니다")
-        return
+        return None
     total = len(questions)
     index = min(st.session_state.setdefault(INDEX_KEY, 0), total - 1)
     question = questions[index]
 
     progress = st.empty()
     st.caption(f"현재 문항 {index + 1} / {total}")
-    with st.container(border=True):
-        st.subheader(f"{question.question_id} · {question.topic}")
-        st.markdown(question.text)
+    intro = self_intro_question(questions)
+    is_intro = intro is not None and question.question_id == intro.question_id
+    with st.container(border=True, key=f"iv_card_{question.question_id}"):
+        if is_intro:
+            _render_intro_header(question)
+        else:
+            st.subheader(f"{question.question_id} · {question.topic}")
+            st.markdown(question.text)
         base = render_answer_input(
             question, recorder, transcriber, clip_store, key_prefix=f"ans_{question.question_id}"
         )
+        if is_intro and base is not None:
+            _render_intro_check(base)
 
     parent = base
+    position = position_label(question.question_id, 0)
     for depth in range(1, 3):
         if parent is None:
             break
@@ -81,14 +133,17 @@ def render_interview(
             reason = provider.completion_reason(parent.answer_id)
             if reason:
                 st.success(f"문항 완료 · {reason}")
+            position = position_label(question.question_id, depth - 1, completed=True)
             break
         parent_id = parent.answer_id
         paused_key = f"paused_{parent_id}"
+        position = position_label(question.question_id, depth)
         with st.container(border=True):
             st.subheader(f"꼬리질문 {depth} · {question.question_id}")
             st.markdown(follow_up.text)
             st.caption("샘플 질문으로 연습 중입니다.")
             if st.session_state.get(paused_key):
+                position = position_label(question.question_id, depth, paused=True)
                 if st.button("이어 답하기", key=f"resume_{parent_id}"):
                     provider.choose_follow_up(parent_id, "continue")
                     st.session_state[paused_key] = False
@@ -101,6 +156,9 @@ def render_interview(
                 st.session_state[paused_key] = True
                 _move(1, total)
                 st.rerun()
+    else:
+        if parent is not None:  # 꼬리질문 두 개까지 확정 → 완료(data-contract "완료와 보류")
+            position = position_label(question.question_id, 2, completed=True)
 
     result = provider.get_result()
     progress.progress(result.completed_questions / total, text=f"완료 {result.completed_questions} / {total}")
@@ -123,3 +181,4 @@ def render_interview(
             args=(1, total),
         )
         st.button("면접 종료", key="iv_finish", icon=":material/flag:", on_click=on_finish)
+    return position
