@@ -9,9 +9,9 @@
 | 질문 B → D → C | Q01 1분 자기소개, Q02 지원 동기, Q03 강점과 약점 순이다. 질문마다 고유 ID와 `evidence_ids`를 둔다. 기본 질문은 `follow_up_of`와 `parent_answer_id`가 null이다. 꼬리질문은 기본 질문 ID와 직전 확정 답변 ID를 참조한다. |
 | 답변 C → D | D가 시도·답변 ID를 발급한다. 한 기본 문항의 연속 대화는 같은 시도 ID를 쓴다. 확정 이벤트 재전송은 같은 답변 ID를 재사용해 중복 저장·과금하지 않는다. `raw_transcript`와 `confirmed_text`를 별도 보관한다. 음성은 `input_mode=voice`, 길이는 오디오 초 단위다. 텍스트는 `input_mode=text`, 원문은 최초 입력, 길이는 0, 클립은 null이다. |
 | 판단 B → D → C | `assessments`는 확정 답변별 충분 여부와 판단 이유를 담는다. 충분하면 이유를 화면에 표시한다. D는 사용자의 선택을 `choice`에 기록한다(계속 continue, 보류 skip, 선택 전 null). |
-| 진행 D → C | `attempts`는 시도 생성순이다. 기본 답변 ID, 진행 상태(active/paused/completed), 확정된 꼬리 답변 수, 종료 사유와 이어 답할 질문 ID를 기록한다. 이어 답하기는 보류한 시도를 복원하고 재연습은 새 시도를 만든다. |
+| 진행 D → C | `attempts`는 시도 생성순이다. 기본 답변 ID, 진행 상태(active/paused/completed), 확정된 꼬리 답변 수, 종료 사유와 이어 답할 질문 ID를 기록한다. 이어 답하기는 보류한 시도를 복원하고 재연습은 새 시도를 만든다. 같은 기본 문항에서 새 시도를 시작하거나 보류한 꼬리질문을 재개하면 다른 active 시도는 paused가 되고 종료 사유는 another_attempt_started가 된다. |
 | 피드백 B → D → C | `answer_id`와 확정문 속 실제 인용 `quote`, 강점과 개선점을 전달한다. Q01 첫 문장은 확정문에서 가져온다. 전 문항의 `retry_sentence`는 근거가 부족하면 null이다. 전사·판단·코칭 실패 시 직전 기록을 보존하고 해당 단계만 재시도한다. |
-| 결과 D → C | 분모는 3이다. 기본 문항별 최신 완료 시도의 기본 답변 ID를 `selected_answer_ids`에 담는다. `completed_questions`는 그 개수다. `retry_question_id`는 재연습을 추천하는 기본 문항 또는 null이다. 실제 이력은 attempts에서 조회한다. 기존 집계처럼 선택된 기본 답변 중 음성 원문에서 표현의 정확한 출현 횟수와 문항 ID를 구한다. 완료 0건이면 두 집계 배열은 비어 있다. |
+| 결과 D → C | 분모는 3이다. 기본 문항별 최신 완료 시도의 기본 답변 ID를 `selected_answer_ids`에 담는다. `completed_questions`는 그 개수다. `retry_question_id`는 재연습을 추천하는 기본 문항 또는 null이다. 실제 이력은 attempts에서 조회한다. 선택된 시도의 기본·꼬리답변 중 음성 원문에서 같은 표현이 총 2회 이상 나오면 횟수와 실제 발화가 나온 질문 ID를 기록한다. 완료 0건이면 두 집계 배열은 비어 있다. |
 
 **완료와 보류** 기본 답변만 제출하면 미완료다. 충분 여부와 관계없이 건너뛰면 미완료로 보류한다. 꼬리질문은 시도당 최대 2개이며 두 번째 답변까지 확정하면 완료한다. 첫 꼬리 답변이 충분하면 B가 해당 답변의 판단 이유를 반환하고 C가 이를 표시한다. D는 두 번째 질문 생성 전에 시도를 completed, end_reason=sufficient로 기록한다. 이때 choice는 null이다. 이미 제시된 질문을 건너뛰면 paused다.
 
