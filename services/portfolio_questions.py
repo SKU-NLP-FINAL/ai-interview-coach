@@ -1,8 +1,9 @@
 """Generate the seven portfolio questions once, when the interview starts."""
 import base64
+import logging
 import os
 
-from openai import OpenAI, OpenAIError
+from openai import APIConnectionError, APIStatusError, OpenAI, OpenAIError
 from pydantic import BaseModel
 
 from ui.models import Question
@@ -37,13 +38,46 @@ def generate_questions(pdf, role, job_description, api_key):
                 {"type": "input_text", "text": f"지원 직무: {role}\n채용공고: {job_description or ''}"}]}],
             text_format=PortfolioSet,
         )
+    except APIStatusError as exc:
+        if exc.code == "insufficient_quota":
+            message = "OpenAI API 사용 가능 한도를 확인하세요 (insufficient_quota)."
+        else:
+            message = {
+                401: "OpenAI가 API 키 인증을 거절했습니다. 이 앱을 시작할 때 입력한 Secret key를 확인하세요.",
+                403: "OpenAI가 요청 권한을 거절했습니다. 프로젝트와 모델 사용 권한을 확인하세요.",
+                404: "OpenAI가 요청한 모델 또는 리소스를 찾지 못했습니다.",
+                429: "OpenAI 요청 한도에 도달했습니다. 프로젝트의 사용 한도와 요청 빈도를 확인하세요.",
+                400: "OpenAI가 PDF 또는 모델 요청 형식을 거절했습니다.",
+            }.get(exc.status_code, "OpenAI에서 질문 생성 요청을 처리하지 못했습니다.")
+        raise ValueError(f"{message} (HTTP {exc.status_code})") from exc
+    except APIConnectionError as exc:
+        raise ValueError("OpenAI 서버 연결에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요.") from exc
     except OpenAIError as exc:
         raise ValueError("PDF 질문 생성 요청에 실패했습니다. 서버 설정을 확인하고 다시 시도하세요.") from exc
     parsed = response.output_parsed
     rows = parsed.questions if parsed else []
-    if (len(rows) != 7 or len({q.question.strip() for q in rows}) != 7
-            or any(not q.question.strip() or not q.quote.strip() or q.page < 1 for q in rows)):
-        raise ValueError("PDF에서 서로 다른 질문 7개의 근거를 확보하지 못했습니다. 자료를 확인하세요.")
+    issues = []
+    if parsed is None:
+        issues.append("응답에서 질문 목록을 읽을 수 없음")
+    else:
+        if len(rows) != 7:
+            issues.append(f"질문 {len(rows)}개 수신 (필요 7개)")
+        seen = set()
+        for index, row in enumerate(rows, 1):
+            question = row.question.strip()
+            if not question:
+                issues.append(f"{index}번째 질문 내용 누락")
+            elif question in seen:
+                issues.append(f"{index}번째 질문 중복")
+            seen.add(question)
+            if not row.quote.strip():
+                issues.append(f"{index}번째 질문의 근거 인용 누락")
+            if row.page < 1:
+                issues.append(f"{index}번째 질문의 페이지 번호 오류")
+    if issues:
+        detail = ", ".join(issues)
+        logging.getLogger(__name__).warning("PDF 맞춤 질문 검증 실패 · %s", detail)
+        raise ValueError(f"PDF 맞춤 질문을 준비하지 못했습니다. {detail}")
     questions, evidence = [], []
     for index, row in enumerate(rows, 4):
         eid = f"E{index:02}"
