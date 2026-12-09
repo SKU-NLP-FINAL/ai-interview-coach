@@ -86,7 +86,10 @@ with st.sidebar:
     st.caption(f"전사: OpenAI {transcribe_model}" if api_key else "전사: 고정 응답 (API 키 없음)")
     session_input = st.session_state.get("session_input")
     if session_input is not None:
-        st.caption(f"회차 {st.session_state['session_id']} · {session_input.target_role}")
+        # 회차 UUID 대신 직무와 현재 위치(질문 - 몇 번째 꼬리질문)를 보여 준다(동욱님 요청, 2026-12-08).
+        # 위치는 아래 render_interview()가 돌려준 뒤에 채우므로 자리만 먼저 잡는다.
+        st.caption(session_input.target_role)
+        position_slot = st.empty()
     st.button("처음부터 다시", key="reset", icon=":material/restart_alt:", on_click=reset_session)
 
 stage = st.session_state["stage"]
@@ -104,17 +107,21 @@ if stage == "intake":
         go_to("interview")
         st.rerun()
 elif stage == "interview":
-    render_interview(
+    position = render_interview(
         gateway,
         gateway,
         transcriber,
         st.session_state["clip_store"],
         on_finish=lambda: go_to("results"),
     )
+    if position:
+        position_slot.caption(f"현재 {position}")
 else:
     render_results(
         gateway,
         gateway.list_questions(),
         st.session_state["clip_store"],
         on_back=lambda: go_to("interview"),
+        # 1분 자기소개 카드 머리글의 직무(개발계획서 2쪽 "01 1분 자기소개 · 58초 · IT 기술영업")
+        target_role=getattr(st.session_state.get("session_input"), "target_role", None),
     )
