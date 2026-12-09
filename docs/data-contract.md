@@ -18,3 +18,9 @@
 v2.1은 기본 10문항과 문항별 꼬리질문 최대 2개를 사용한다. 기존 v2.0 기록은 당시 분모 3을 유지한다.
 
 **버전 처리** v1 기록에는 시도별 꼬리 답변과 완료 근거가 없다. 기존 스냅샷은 v1로 유지하고 새 세션부터 v2를 사용한다. 소비자는 schema_version으로 구분한다. v1의 완료 수를 v2 진행률로 환산하지 않는다. 필드 변경 시 생산자·소비자를 확인하고 샘플과 검증기를 함께 수정한다.
+
+### 재연습 전후 비교
+
+`result.retry_comparisons`에는 같은 기본 문항을 두 번 이상 완료한 경우에만 항목이 생긴다. 화면은 `question_id`, `previous_answer_id`, `current_answer_id`로 최근 두 완료 시도의 기본 답변을 찾아 비교한다. 보류한 시도는 비교에서 제외한다.
+
+두 기본 답변이 모두 음성이면 `voice_metrics`에 이전·현재 녹음 길이(`previous_seconds`, `current_seconds`)와 표현별 횟수(`phrases`의 `phrase`, `previous_count`, `current_count`)를 담는다. 후보 표현이 한쪽 기본 답변의 원본 전사에서 두 번 이상 등장하면 양쪽 횟수를 표시한다. 텍스트 답변이 포함되면 `voice_metrics`는 null이다.

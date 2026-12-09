@@ -93,4 +93,5 @@ class HttpSessionGateway:
     def get_result(self):
         row = self._result()
         return SessionResult(tuple(row["selected_answer_ids"]), row["completed_questions"], row["total_questions"],
-                             tuple(RepeatedPhrase(**p) for p in row["repeated_phrases"]), row["retry_question_id"])
+                             tuple(RepeatedPhrase(**p) for p in row["repeated_phrases"]), row["retry_question_id"],
+                             tuple(row.get("retry_comparisons", ())))

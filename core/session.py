@@ -15,6 +15,21 @@ class AnswerSlot:
     answer_id: str
 
 
+def compare_base_answers(previous, current, phrases):
+    metrics = None
+    if previous["input_mode"] == current["input_mode"] == "voice":
+        changes = []
+        for phrase in phrases:
+            before = previous["raw_transcript"].count(phrase)
+            after = current["raw_transcript"].count(phrase)
+            if max(before, after) >= 2:
+                changes.append(dict(phrase=phrase, previous_count=before, current_count=after))
+        metrics = dict(previous_seconds=previous["duration_seconds"],
+                       current_seconds=current["duration_seconds"], phrases=changes)
+    return dict(question_id=current["question_id"], previous_answer_id=previous["answer_id"],
+                current_answer_id=current["answer_id"], voice_metrics=metrics)
+
+
 class InterviewSession:
     def __init__(self, target_role, job_description=None):
         if not target_role.strip():
@@ -148,18 +163,21 @@ class InterviewSession:
     def get_result(self, phrases=(), retry_question_id=None):
         if retry_question_id is not None and retry_question_id not in BASE_QUESTION_IDS:
             raise ValueError("재연습 추천은 기본 문항을 지정하세요.")
+        candidates = tuple(dict.fromkeys(p for p in phrases if p))
         selected = {}
+        previous = {}
         for state in self._attempts.values():
             if state["status"] == "completed":
                 answer = self._answers[state["base_answer_id"]]
-                selected[answer["question_id"]] = answer
+                qid = answer["question_id"]
+                if qid in selected:
+                    previous[qid] = selected[qid]
+                selected[qid] = answer
         selected_attempts = {a["attempt_id"] for a in selected.values()}
         voice_answers = [a for a in self._answers.values()
                          if a["attempt_id"] in selected_attempts and a["input_mode"] == "voice"]
         repeated = []
-        for phrase in dict.fromkeys(phrases):
-            if not phrase:
-                continue
+        for phrase in candidates:
             counts = {a["question_id"]: a["raw_transcript"].count(phrase) for a in voice_answers
                       if phrase in a["raw_transcript"]}
             occurrences = sum(counts.values())
@@ -167,4 +185,6 @@ class InterviewSession:
                 repeated.append(dict(phrase=phrase, occurrences=occurrences, question_ids=list(counts)))
         return dict(selected_answer_ids=[a["answer_id"] for a in selected.values()],
                     completed_questions=len(selected), total_questions=len(BASE_QUESTION_IDS),
-                    repeated_phrases=repeated, retry_question_id=retry_question_id)
+                    repeated_phrases=repeated, retry_question_id=retry_question_id,
+                    retry_comparisons=[compare_base_answers(previous[qid], selected[qid], candidates)
+                                       for qid in BASE_QUESTION_IDS if qid in previous])

@@ -91,4 +91,5 @@ class SampleSessionGateway:
         return SessionResult(tuple(result["selected_answer_ids"]), result["completed_questions"],
                              result["total_questions"], tuple(RepeatedPhrase(p["phrase"], p["occurrences"],
                              tuple(p["question_ids"])) for p in result["repeated_phrases"]),
-                             result["retry_question_id"])
+                             result["retry_question_id"],
+                             tuple(result.get("retry_comparisons", ())))

@@ -227,6 +227,7 @@
         ]
       }
     ],
+    "retry_comparisons": [],
     "retry_question_id": "Q01"
   },
   "assessments": [

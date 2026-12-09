@@ -65,3 +65,30 @@ def test_session_http_contract(monkeypatch):
     for status in ("paused", "active"):
         state = client.patch(attempt, json={"parent_answer_id": ids["answer_id"], "status": status}).json()
         assert state["pending"]["answer_id"] == decision["next_slot"]["answer_id"]
+
+
+def test_compare_two_completed_voice_attempts_over_http():
+    client = TestClient(app)
+    sid = client.post("/sessions", data={"target_role": "영업"}).json()["session_id"]
+    root = f"/sessions/{sid}"
+    completed = []
+    for raw, seconds in [("저는 일단 " * 3, 68), ("먼저 듣겠습니다", 54)]:
+        ids = client.post(root + "/attempts", json={"question_id": "Q01"}).json()
+        completed.append(ids["answer_id"])
+        path = root + "/attempts/" + ids["attempt_id"] + "/answers/"
+        body = dict(question_id="Q01", input_mode="voice", confirmed_text="수정한 답변",
+                    raw_transcript=raw, duration_seconds=seconds, clip_id="clip")
+        answer = path + ids["answer_id"]
+        assert client.put(answer, json=body).json()["saved"]
+        assert client.get(root + "/result").json()["retry_comparisons"] == []
+        decision = client.post(answer + "/assessment").json()
+        follow = path + decision["next_slot"]["answer_id"]
+        body.update(question_id=decision["next_question"]["question_id"], raw_transcript="저는 일단 " * 4)
+        assert client.put(follow, json=body).json()["saved"]
+        assert client.post(follow + "/assessment").json()["status"] == "completed"
+    result = client.get(root + "/result").json()
+    assert result["completed_questions"] == 1
+    assert result["retry_comparisons"] == [
+        dict(question_id="Q01", previous_answer_id=completed[0], current_answer_id=completed[1],
+             voice_metrics=dict(previous_seconds=68, current_seconds=54,
+                                phrases=[dict(phrase="저는 일단", previous_count=3, current_count=0)]))]
