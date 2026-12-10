@@ -54,7 +54,7 @@ class QuestionProvider(Protocol):
 class AnswerRecorder(Protocol):
     """확정 답변을 받는다. 사용처: ui.answer_input.render_answer_input()."""
 
-    def issue_ids(self, question_id: str) -> IssuedIds:
+    def issue_ids(self, question_id: str, source_answer_id: str | None = None) -> IssuedIds:
         """입력: question_id / 출력: 새 IssuedIds(attempt_id, answer_id).
 
         출처: data-contract.md "같은 질문을 다시 녹화하면 question_id를 유지하고 새 attempt_id와 answer_id를 만든다."
@@ -75,6 +75,10 @@ class ResultProvider(Protocol):
     def list_answers(self) -> list[ConfirmedAnswer]:
         """입력: 없음 / 출력: 저장된 확정 답변 목록(제출 순서)."""
         ...
+
+    def evaluate(self, current_id: str) -> dict: ...
+
+    def prepare_coaching(self, source: str) -> dict | None: ...
 
     def get_feedback(self) -> list[Feedback]:
         """입력: 없음 / 출력: 문항별 코칭 목록(B 연결 전에는 빈 목록일 수 있음)."""

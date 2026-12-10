@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping, Sequence
 
 import streamlit as st
+from requests import RequestException
 
 from ui.interview import position_label
 from ui.models import ConfirmedAnswer, Feedback, Question
@@ -246,6 +247,7 @@ def _render_answer_card(
     status: str | None,
     feedback: Feedback | None,
     clip_store: Mapping[str, bytes],
+    missing_feedback: str = "코칭은 질문·코칭(B) 연결 후 표시됩니다.",
     intro_details: str | None = None,
     note: str | None = None,
 ) -> None:
@@ -281,7 +283,7 @@ def _render_answer_card(
                      alt=f"{label} 답변 녹음 (확정문은 아래에 표시)")
         st.markdown(f"> {answer.confirmed_text}")
         if feedback is None:
-            st.caption("코칭은 질문·코칭(B) 연결 후 표시됩니다.")
+            st.caption(missing_feedback)
             return
         st.markdown(f"**잘한 점** {feedback.strength}")
         st.markdown(f"**보완할 점** {feedback.improvement}")
@@ -389,6 +391,49 @@ def _render_previous_attempts(
                                 feedback=feedback_by_answer.get(answer.answer_id), clip_store=clip_store)
 
 
+def _render_comparisons(results, comparisons, answers):
+    by_id = {a.answer_id: a for a in answers}
+    for pair in comparisons:
+        with st.container(border=True):
+            st.subheader(f"{pair['question_id']} · 재연습 전후 비교")
+            for column, label, field in zip(st.columns(2), ("이전", "최근"), ("previous_answer_id", "current_answer_id")):
+                column.caption(label + " 기본 답변")
+                column.text(by_id[pair[field]].confirmed_text)
+            metrics = pair["voice_metrics"]
+            if metrics:
+                st.write(f"음성 길이 · {metrics['previous_seconds']}초 → {metrics['current_seconds']}초")
+                for p in metrics["phrases"]:
+                    st.write(f"{p['phrase']} · {p['previous_count']}회 → {p['current_count']}회")
+            goal = pair.get("practice_goal")
+            if not goal:
+                continue
+            st.write("연습 목표 · " + goal["goal_text"])
+            evaluation = pair.get("evaluation", {})
+            status = evaluation.get("status")
+            if status == "ready":
+                st.write(f"{evaluation['change']} · {evaluation['previous_count']}/{evaluation['common']} → "
+                         f"{evaluation['current_count']}/{evaluation['common']} (제외 {evaluation['excluded']}개)")
+                for row in evaluation["conditions"]:
+                    st.write(row["text"])
+                    for field, label in (("previous", "이전"), ("current", "최근")):
+                        verdict = row[field]
+                        st.text(f"{label} · {verdict['status']} · {verdict['evidence']}")
+                st.info("다음 연습 · " + evaluation["next_action"])
+            elif status == "pending":
+                st.info("평가 중입니다.")
+                st.button("평가 상태 새로고침", key="refresh_" + pair["current_answer_id"])
+            else:
+                if status == "failed":
+                    st.warning(evaluation["reason"])
+                if st.button("평가 다시 시도" if status else "피드백 반영 확인", key="evaluate_" + pair["current_answer_id"]):
+                    try:
+                        results.evaluate(pair["current_answer_id"])
+                    except (ValueError, RequestException) as exc:
+                        st.warning(f"평가 요청을 완료하지 못했습니다. {exc}")
+                    else:
+                        st.rerun()
+
+
 def render_results(
     results: ResultProvider,
     questions: Sequence[Question],
@@ -446,6 +491,7 @@ def render_results(
             continue  # 위 1분 자기소개 카드에 이미 표시했다
         _render_answer_card(answer, labels[answer.answer_id], **card_marks(answer),
                             feedback=feedback_by_answer.get(answer.answer_id), clip_store=clip_store)
+    _render_comparisons(results, result.retry_comparisons, all_answers)
     _render_previous_attempts(previous, topics, selected, feedback_by_answer, clip_store)
 
     st.subheader("여러 답변에서 반복된 표현")

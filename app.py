@@ -17,6 +17,8 @@ from __future__ import annotations
 import os
 
 import streamlit as st
+import requests
+from ui import library
 
 from services.speech import DEFAULT_TRANSCRIBE_MODEL, FakeTranscriber, OpenAITranscriber, Transcriber
 from ui.http_gateway import HttpSessionGateway
@@ -77,6 +79,67 @@ st.session_state.setdefault("stage", "intake")
 st.session_state.setdefault("clip_store", {})
 
 gateway: SessionGateway = st.session_state["gateway"]
+def archive_screen(action):
+    try:
+        action()
+    except requests.HTTPError as exc:
+        if exc.response.status_code == 401 and gateway.token:
+            st.session_state.clear()
+            st.rerun()
+        detail = exc.response.json().get("detail", "")
+        st.error(detail if isinstance(detail, str) and detail else "입력값과 계정을 확인하세요.")
+    except (ValueError, requests.RequestException) as exc:
+        st.error(str(exc))
+
+
+def back_to_library():
+    token, url = gateway.token, gateway.base_url
+    st.session_state.clear()
+    client = HttpSessionGateway(url)
+    client.token = token
+    st.session_state.update(gateway=client, stage="library")
+
+
+history_mode = False
+if isinstance(gateway, HttpSessionGateway):
+    if "archive_enabled" not in st.session_state:
+        try:
+            st.session_state["archive_enabled"] = gateway.request("GET", "/features").json()["history"]
+        except requests.RequestException:
+            st.error("면접 API에 연결할 수 없습니다.")
+            st.stop()
+    history_mode = st.session_state["archive_enabled"]
+if history_mode:
+    if not gateway.token:
+        archive_screen(lambda: library.login(gateway))
+        st.stop()
+    if st.sidebar.button("로그아웃"):
+        def sign_out():
+            gateway.request("POST", "/logout")
+            st.session_state.clear()
+            st.rerun()
+        archive_screen(sign_out)
+        st.stop()
+    stage = st.session_state["stage"]
+    if stage in ("intake", "library"):
+        archive_screen(lambda: library.library(gateway))
+        st.stop()
+    if stage == "history":
+        st.sidebar.button("내 연습 자료", on_click=back_to_library)
+        archive_screen(lambda: library.review(gateway))
+        st.stop()
+
+
+def finish_interview():
+    if history_mode:
+        def save():
+            sid = gateway.request("POST", gateway.path + "/finish").json()["id"]
+            library.open_record(gateway, sid)
+        archive_screen(save)
+    else:
+        go_to("results")
+
+
 api_key = read_setting("OPENAI_API_KEY")
 transcribe_model = read_setting("OPENAI_TRANSCRIBE_MODEL") or DEFAULT_TRANSCRIBE_MODEL
 transcriber = build_transcriber(api_key, transcribe_model)
@@ -90,7 +153,10 @@ with st.sidebar:
         # 위치는 아래 render_interview()가 돌려준 뒤에 채우므로 자리만 먼저 잡는다.
         st.caption(session_input.target_role)
         position_slot = st.empty()
-    st.button("처음부터 다시", key="reset", icon=":material/restart_alt:", on_click=reset_session)
+    if history_mode:
+        st.button("연습 중단 후 내 자료로", on_click=back_to_library)
+    else:
+        st.button("처음부터 다시", key="reset", icon=":material/restart_alt:", on_click=reset_session)
 
 stage = st.session_state["stage"]
 if stage == "intake":
@@ -112,7 +178,7 @@ elif stage == "interview":
         gateway,
         transcriber,
         st.session_state["clip_store"],
-        on_finish=lambda: go_to("results"),
+        on_finish=finish_interview,
     )
     if position:
         position_slot.caption(f"현재 {position}")

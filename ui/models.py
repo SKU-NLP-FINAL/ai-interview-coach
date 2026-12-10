@@ -11,7 +11,7 @@ D(정현님)의 core/schemas.py가 생기면 이 모듈을 그 스키마로 교�
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 InputMode = Literal["voice", "text"]
 
@@ -70,6 +70,7 @@ class IssuedIds:
 
     attempt_id: str
     answer_id: str
+    practice_goal: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -160,6 +161,8 @@ class RetryComparison(TypedDict):
     previous_answer_id: str
     current_answer_id: str
     voice_metrics: VoiceMetrics | None
+    practice_goal: NotRequired[dict]
+    evaluation: NotRequired[dict]
 
 
 @dataclass(frozen=True)

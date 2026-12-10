@@ -113,3 +113,24 @@ API 문서는 http://127.0.0.1:8011/docs 에서 열 수 있다. 환경 변수를
 | POST /sessions/{sid}/attempts/{tid}/answers/{aid}/assessment | 판단 이유·다음 질문과 슬롯 또는 완료 결과 반환. 동일 요청 처리 중에는 202, 완료 후에는 기존 응답 반환 |
 | PATCH /sessions/{sid}/attempts/{tid} | parent_answer_id와 상태(paused/active)로 보류·복원 |
 | GET /sessions/{sid}/result | 현재 진행률·반복 표현·답변 이력과 코칭 조회 |
+
+### 팀 계정으로 연습 기록 보관하기
+
+FastAPI가 실행될 컴퓨터에서 프로젝트 루트를 열고 다음 명령을 실행한다. 두 계정의 비밀번호는 각각 프롬프트에 입력한다. 계정 생성은 처음 한 번만 필요하다.
+
+```sh
+export INTERVIEW_DATA_DIR="$HOME/.local/share/interview-coach"
+.venv/bin/python -m core.archive demo1
+.venv/bin/python -m core.archive demo2
+.venv/bin/python -m uvicorn api.app:app --port 8011
+```
+
+새 터미널에서 같은 프로젝트를 열고 화면을 실행한다.
+
+```sh
+INTERVIEW_API_URL=http://127.0.0.1:8011 .venv/bin/python -m streamlit run app.py
+```
+
+로그인 후 **내 연습 자료**에서 공고명·직무·본문·자기소개서 버전을 입력한다. 다른 버전으로 연습할 때는 새 자료를 추가한다. PDF는 선택 사항이다. 음성 답변을 확정하면 녹음이 서버에 업로드된다. **면접 종료**를 누르면 일부 문항만 답한 회차도 저장된다. 다시 로그인하면 자료별 종료 날짜를 골라 질문·확정문·녹음·피드백을 복습할 수 있다. 꼬리답변 피드백과 전후 평가는 복습 화면에서도 요청할 수 있다. 저장된 기록을 열거나 다시 듣는 데에는 모델 호출이 발생하지 않는다.
+
+자료·녹음은 서버의 지정 디렉터리에 보관한다. 재시작할 때 같은 경로를 사용한다. 이 모드도 단일 워커로 실행하며 진행 중인 회차는 서버 재시작 후 이어갈 수 없다. PDF 맞춤 질문 및 실제 피드백을 시연하려면 FastAPI 프로세스에 `OPENAI_API_KEY`를 설정한다. 실시간 음성 전사에도 실제 모델을 쓰려면 Streamlit 프로세스에도 키를 설정한다. 저장 경로를 설정하지 않은 서버와 기존 로컬 샘플 모드는 임시 연습용이다.

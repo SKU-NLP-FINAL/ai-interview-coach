@@ -3,15 +3,18 @@ from dataclasses import asdict, dataclass, field
 from threading import Lock, RLock
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from api.history import User, live_access, require_run, router
+from core.archive import archive
 from ui.models import ConfirmedAnswer, SessionInput
 from ui.sample_gateway import SampleSessionGateway
 
 
 class StartAttempt(BaseModel):
+    source_answer_id: str | None = None
     question_id: str = Field(pattern=r"^Q(0[1-9]|10)$")
 
 
@@ -45,6 +48,8 @@ class Session:
 
 
 app = FastAPI(title="AI 모의면접", version="2.0")
+app.include_router(router)
+live = APIRouter(dependencies=[Depends(live_access)])
 sessions: dict[str, Session] = {}
 
 
@@ -54,31 +59,47 @@ def session_for(sid):
     return sessions[sid]
 
 
-@app.post("/sessions", status_code=201)
-def start_session(target_role: Annotated[str, Form()], job_description: Annotated[str | None, Form()] = None,
+@live.post("/sessions", status_code=201)
+def start_session(user: Annotated[str | None, Depends(live_access)], target_role: Annotated[str, Form()] = "",
+                  material_id: Annotated[str | None, Form()] = None, job_description: Annotated[str | None, Form()] = None,
                         pdf: Annotated[UploadFile | None, File()] = None):
+    attachment = None
+    if user:
+        material = archive().material(user, material_id)
+        if not material:
+            raise HTTPException(404, "연습 자료를 선택하세요.")
+        target_role, job_description = material["role"], material["description"]
+        if material["pdf"]:
+            attachment = (archive().files / material["pdf"]).read_bytes()
+    elif pdf:
+        attachment = pdf.file.read()
     if not target_role.strip():
         raise HTTPException(422, "지원 직무를 입력하세요.")
     gateway = SampleSessionGateway()
-    attachment = pdf.file.read() if pdf else None
     try:
         sid = gateway.start_session(SessionInput(target_role.strip(), job_description), attachment)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    sessions[sid] = Session(gateway, attachment)
+    if user:
+        with archive().db() as db:
+            db.execute("INSERT INTO runs(id,owner,material) VALUES(?,?,?)", (sid, user, material_id))
+    sessions[sid] = Session(gateway, attachment, lock=gateway.session_lock)
     return {"session_id": sid, "questions": gateway.list_questions(), "evidence": gateway.evidence}
 
 
-@app.post("/sessions/{sid}/attempts", status_code=201)
+@live.post("/sessions/{sid}/attempts", status_code=201)
 def start_attempt(sid: str, body: StartAttempt):
     session = session_for(sid)
     with session.lock:
-        ids = session.gateway.issue_ids(body.question_id)
+        try:
+            ids = session.gateway.issue_ids(body.question_id, body.source_answer_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         session.reservations[ids.answer_id] = (ids.attempt_id, body.question_id)
         return ids
 
 
-@app.put("/sessions/{sid}/attempts/{tid}/answers/{aid}")
+@live.put("/sessions/{sid}/attempts/{tid}/answers/{aid}")
 def confirm(sid: str, tid: str, aid: str, body: AnswerBody):
     session = session_for(sid)
     with session.lock:
@@ -92,7 +113,7 @@ def confirm(sid: str, tid: str, aid: str, body: AnswerBody):
         return {"saved": saved}
 
 
-@app.post("/sessions/{sid}/attempts/{tid}/answers/{aid}/assessment")
+@live.post("/sessions/{sid}/attempts/{tid}/answers/{aid}/assessment")
 def assess(sid: str, tid: str, aid: str):
     session = session_for(sid)
     with session.assessment_lock:
@@ -128,7 +149,7 @@ def assess(sid: str, tid: str, aid: str):
             session.pending.discard(aid)
 
 
-@app.patch("/sessions/{sid}/attempts/{tid}")
+@live.patch("/sessions/{sid}/attempts/{tid}")
 def change_state(sid: str, tid: str, body: ChangeState):
     session = session_for(sid)
     with session.lock:
@@ -140,9 +161,81 @@ def change_state(sid: str, tid: str, body: ChangeState):
         return {"status": body.status, "pending": slot}
 
 
-@app.get("/sessions/{sid}/result")
+@live.post("/sessions/{sid}/answers/{source}/practice-goal")
+def prepare_goal(sid: str, source: str):
+    session = session_for(sid)
+    with session.lock:
+        try:
+            return session.gateway.prepare_coaching(source)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+
+@live.post("/sessions/{sid}/retry-comparisons/{current_answer_id}/evaluation")
+def evaluate(sid: str, current_answer_id: str):
+    session = session_for(sid)
+    try:
+        return session.gateway.evaluate(current_answer_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@live.get("/sessions/{sid}/result")
 def result(sid: str):
     session = session_for(sid)
     with session.lock:
         gateway = session.gateway
         return {**asdict(gateway.get_result()), "answers": gateway.list_answers(), "feedback": gateway.get_feedback()}
+
+
+@app.put("/sessions/{sid}/audio/{aid}")
+def upload_audio(sid: str, aid: str, user: User, clip: Annotated[UploadFile, File()]):
+    require_run(user, sid)
+    session = session_for(sid)
+    data = clip.file.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise HTTPException(422, "WAV 녹음을 확인하세요.")
+    with session.lock:
+        if require_run(user, sid)["finished"] is not None:
+            raise HTTPException(409)
+        if not any(a.answer_id == aid and a.input_mode == "voice" for a in session.gateway.list_answers()):
+            raise HTTPException(404)
+        store = archive()
+        with store.db() as db:
+            prior = db.execute("SELECT file FROM recordings WHERE run=? AND answer=?", (sid, aid)).fetchone()
+            if prior:
+                if (store.files / prior[0]).read_bytes() != data:
+                    raise HTTPException(409, "이미 다른 녹음이 저장되었습니다.")
+            else:
+                name = store.save_file(data)
+                try:
+                    db.execute("INSERT INTO recordings VALUES(?,?,?)", (sid, aid, name))
+                    db.commit()
+                except Exception:
+                    (store.files / name).unlink(missing_ok=True)
+                    raise
+    return {"saved": True}
+
+
+@app.post("/sessions/{sid}/finish")
+def finish(sid: str, user: User):
+    if require_run(user, sid)["finished"] is not None:
+        return {"id": sid}
+    session = session_for(sid)
+    with session.lock:
+        gateway = session.gateway
+        records = gateway.session.records()
+        data = {**records, **asdict(gateway.get_result()), "evidence": gateway.evidence,
+                "questions": [asdict(q) for q in gateway.list_questions()] + records["questions"],
+                "feedback": [asdict(f) for f in gateway.get_feedback()]}
+        if any(pair.get("evaluation", {}).get("status") == "pending" for pair in data["retry_comparisons"]):
+            raise HTTPException(409, "진행 중인 평가가 끝나면 다시 종료하세요.")
+        try:
+            archive().finish(user, sid, data)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        sessions.pop(sid, None)
+    return {"id": sid}
+
+
+app.include_router(live)

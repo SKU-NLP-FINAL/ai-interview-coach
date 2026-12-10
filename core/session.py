@@ -54,7 +54,7 @@ class InterviewSession:
             if question_id == base_id:
                 state.update(status="paused", end_reason="another_attempt_started")
 
-    def start_attempt(self, question_id):
+    def start_attempt(self, question_id, practice_goal=None):
         if question_id not in BASE_QUESTION_IDS:
             raise ValueError("기본 문항 ID를 확인하세요.")
         self._pause_other_attempts(question_id)
@@ -63,6 +63,8 @@ class InterviewSession:
         self._attempts[tid] = dict(attempt_id=tid, base_answer_id=slot.answer_id,
                                    status="active", followups_answered=0,
                                    end_reason=None, pending_question_id=None)
+        if practice_goal:
+            self._attempts[tid]["practice_goal"] = deepcopy(practice_goal)
         self._slots[tid] = slot
         return slot
 
@@ -183,8 +185,16 @@ class InterviewSession:
             occurrences = sum(counts.values())
             if occurrences >= 2:
                 repeated.append(dict(phrase=phrase, occurrences=occurrences, question_ids=list(counts)))
+        comparisons = []
+        for qid in BASE_QUESTION_IDS:
+            if qid in previous:
+                current = selected[qid]
+                pair = compare_base_answers(previous[qid], current, candidates)
+                goal = self._attempts[current["attempt_id"]].get("practice_goal")
+                if goal and goal["source_answer_id"] == pair["previous_answer_id"]:
+                    pair["practice_goal"] = deepcopy(goal)
+                comparisons.append(pair)
         return dict(selected_answer_ids=[a["answer_id"] for a in selected.values()],
                     completed_questions=len(selected), total_questions=len(BASE_QUESTION_IDS),
                     repeated_phrases=repeated, retry_question_id=retry_question_id,
-                    retry_comparisons=[compare_base_answers(previous[qid], selected[qid], candidates)
-                                       for qid in BASE_QUESTION_IDS if qid in previous])
+                    retry_comparisons=comparisons)

@@ -10,11 +10,16 @@ from ui.models import ConfirmedAnswer, Feedback, IssuedIds, Question, RepeatedPh
 class HttpSessionGateway:
     def __init__(self, base_url):
         self.base_url = base_url.rstrip("/")
+        self.token = None
+        self.material_id = None
+        self.history_id = None
         self.attempts = {}
         self.slots = {}
         self.decisions = {}
 
     def request(self, method, path, **kwargs):
+        if self.token:
+            kwargs["headers"] = {"Authorization": "Bearer " + self.token}
         response = requests.request(method, self.base_url + path, timeout=kwargs.pop("timeout", 30), **kwargs)
         response.raise_for_status()
         return response
@@ -22,11 +27,12 @@ class HttpSessionGateway:
     def start_session(self, session_input, pdf_bytes=None):
         files = {"pdf": ("portfolio.pdf", pdf_bytes, "application/pdf")} if pdf_bytes is not None else None
         try:
-            data = self.request("POST", "/sessions", data=asdict(session_input), files=files, timeout=100).json()
+            data = self.request("POST", "/sessions", data={**asdict(session_input), "material_id": self.material_id}, files=files, timeout=100).json()
         except requests.HTTPError as exc:
             if exc.response.status_code == 422:
                 raise ValueError(str(exc.response.json()["detail"])) from exc
             raise
+        self.history_id = None
         self.path = "/sessions/" + data["session_id"]
         self.questions = [Question(**q) for q in data["questions"]]
         self.attempts.clear()
@@ -37,10 +43,18 @@ class HttpSessionGateway:
     def list_questions(self):
         return list(self.questions)
 
-    def issue_ids(self, question_id):
+    def prepare_coaching(self, source):
+        return self.request("POST", f"{self.path}/answers/{source}/practice-goal", timeout=65).json()
+
+    def evaluate(self, current_id):
+        if self.history_id:
+            return self.request("POST", f"/history/{self.history_id}/comparisons/{current_id}/evaluation", timeout=65).json()
+        return self.request("POST", f"{self.path}/retry-comparisons/{current_id}/evaluation", timeout=65).json()
+
+    def issue_ids(self, question_id, source_answer_id=None):
         if question_id in self.slots:
             return self.slots[question_id]
-        ids = IssuedIds(**self.request("POST", self.path + "/attempts", json={"question_id": question_id}).json())
+        ids = IssuedIds(**self.request("POST", self.path + "/attempts", json={"question_id": question_id, "source_answer_id": source_answer_id}, timeout=65).json())
         self.attempts[ids.answer_id] = ids.attempt_id
         return ids
 
@@ -52,6 +66,9 @@ class HttpSessionGateway:
         body.pop("attempt_id")
         body.pop("answer_id")
         return self.request("PUT", self.answer_path(answer.answer_id), json=body).json()["saved"]
+
+    def upload_audio(self, aid, data):
+        self.request("PUT", f"{self.path}/audio/{aid}", files={"clip": ("recording.wav", data, "audio/wav")})
 
     def next_follow_up(self, answer_id):
         path = self.answer_path(answer_id) + "/assessment"

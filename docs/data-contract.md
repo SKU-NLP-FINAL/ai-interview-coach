@@ -24,3 +24,11 @@ v2.1은 기본 10문항과 문항별 꼬리질문 최대 2개를 사용한다. �
 `result.retry_comparisons`에는 같은 기본 문항을 두 번 이상 완료한 경우에만 항목이 생긴다. 화면은 `question_id`, `previous_answer_id`, `current_answer_id`로 최근 두 완료 시도의 기본 답변을 찾아 비교한다. 보류한 시도는 비교에서 제외한다.
 
 두 기본 답변이 모두 음성이면 `voice_metrics`에 이전·현재 녹음 길이(`previous_seconds`, `current_seconds`)와 표현별 횟수(`phrases`의 `phrase`, `previous_count`, `current_count`)를 담는다. 후보 표현이 한쪽 기본 답변의 원본 전사에서 두 번 이상 등장하면 양쪽 횟수를 표시한다. 텍스트 답변이 포함되면 `voice_metrics`는 null이다.
+
+### 로그인 모드의 자료와 종료 회차
+
+- 서버에서 발급한 bearer 토큰으로 소유자를 식별한다. 자료 생성 후 받은 `material_id`로 회차를 시작한다. 공고명·직무·공고 본문·자기소개서 버전·PDF를 묶은 자료는 생성 후 그대로 보관한다.
+- `GET /materials`의 항목 예시: `{"id":"m1","title":"기술영업 공고","role":"기술영업","description":"고객 제안","version":"자소서 초안"}`. `GET /materials/{mid}/runs`는 종료한 회차 ID, 종료 시각(Unix 초), 완료 문항 수를 최신순으로 반환한다.
+- 음성 답변 확정 후 `PUT /sessions/{sid}/audio/{answer_id}`에 WAV를 multipart 필드 `clip`으로 업로드한다. `POST /sessions/{sid}/finish`는 녹음 누락을 검사하고 같은 회차의 중복 종료를 허용한다.
+- `GET /history/{sid}`는 종료 당시 질문(기본·꼬리), 근거, 시도, 확정 답변, 진행률, 반복 표현, 재연습 비교 및 답변별 피드백을 반환한다. 피드백이 없는 답변은 배열에서 생략한다. 녹음은 같은 계정으로 `GET /history/{sid}/audio/{answer_id}`를 요청해 재생한다.
+- 명시적인 생성 요청만 이 기록을 갱신한다. 꼬리답변 피드백은 `POST /history/{sid}/answers/{aid}/feedback`, 목표를 고정한 재연습 평가는 `POST /history/{sid}/comparisons/{aid}/evaluation`을 사용한다. 예를 들어 같은 회차의 답변 A2 피드백은 `{"answer_id":"A2","quote":"설문을 설계","strength":"역할 설명","improvement":"설문 대상을 밝혀 주세요.","retry_sentence":null}` 형태다.
