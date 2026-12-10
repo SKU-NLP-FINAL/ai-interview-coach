@@ -35,9 +35,19 @@ class SessionStarter(Protocol):
 class QuestionProvider(Protocol):
     """질문을 제공한다. 사용처: ui.interview.render_interview()."""
 
-    def completion_reason(self, answer_id: str) -> str | None: ...
+    def completion_reason(self, answer_id: str) -> str | None:
+        """입력: 확정된 answer_id / 출력: 충분성·종료 기준 등으로 완료된 경우 사유 문구, 아니면 None.
 
-    def choose_follow_up(self, answer_id: str, choice: str) -> None: ...
+        출처: data-contract.md "완료와 보류".
+        """
+        ...
+
+    def choose_follow_up(self, answer_id: str, choice: str) -> None:
+        """입력: 대기 중인 꼬리질문의 부모 answer_id, choice("skip" | "continue") / 출력: 없음.
+
+        출처: data-contract.md "완료와 보류"(꼬리질문 보류·복원).
+        """
+        ...
 
     def list_questions(self) -> list[Question]:
         """입력: 없음 / 출력: 기본 질문 10개(첫 항목은 1분 자기소개)."""
@@ -55,7 +65,7 @@ class AnswerRecorder(Protocol):
     """확정 답변을 받는다. 사용처: ui.answer_input.render_answer_input()."""
 
     def issue_ids(self, question_id: str, source_answer_id: str | None = None) -> IssuedIds:
-        """입력: question_id / 출력: 새 IssuedIds(attempt_id, answer_id).
+        """입력: question_id, 선택 source_answer_id(목표 기반 재연습 기준 답변 ID) / 출력: IssuedIds(attempt_id, answer_id, practice_goal).
 
         출처: data-contract.md "같은 질문을 다시 녹화하면 question_id를 유지하고 새 attempt_id와 answer_id를 만든다."
         """
@@ -69,16 +79,49 @@ class AnswerRecorder(Protocol):
         ...
 
 
-class ResultProvider(Protocol):
+class AudioUploader(Protocol):
+    """음성 녹음 파일을 서버에 보관한다. 사용처: ui.answer_input.render_answer_input()."""
+
+    def upload_audio(self, answer_id: str, data: bytes) -> None:
+        """입력: 확정된 음성 answer_id, WAV 바이트 data / 출력: 없음(실패 시 RequestException).
+
+        출처: PR #11 리뷰(2026-12-11) 포트 분리(ISP/DIP), README.md "팀 계정으로 연습 기록 보관하기".
+        """
+        ...
+
+
+class CoachingProvider(Protocol):
+    """재연습 목표 코칭을 준비하고 생성된 피드백을 제공한다. 사용처: ui.interview.render_interview()."""
+
+    def prepare_coaching(self, source: str) -> dict | None:
+        """입력: source(완료된 기본 답변의 answer_id) / 출력: 연습 목표 dict(근거 부족 시 None).
+
+        출처: docs/retry-coaching-design.md "고정 연습 목표".
+        """
+        ...
+
+    def get_feedback(self) -> list[Feedback]:
+        """입력: 없음 / 출력: 문항별 코칭 목록(B 연결 전에는 코칭 준비 결과 또는 빈 목록)."""
+        ...
+
+
+class RetryEvaluator(Protocol):
+    """재연습 전후 비교 평가를 실행한다. 사용처: ui.results.render_comparisons()."""
+
+    def evaluate(self, current_id: str) -> dict:
+        """입력: current_id(최근 완료된 재연습 기본 답변의 answer_id) / 출력: 블라인드 전후 비교 평가 결과 dict.
+
+        출처: docs/retry-coaching-design.md "전후 비교 평가".
+        """
+        ...
+
+
+class ResultProvider(RetryEvaluator, Protocol):
     """결과 화면용 데이터를 제공한다. 사용처: ui.results.render_results()."""
 
     def list_answers(self) -> list[ConfirmedAnswer]:
         """입력: 없음 / 출력: 저장된 확정 답변 목록(제출 순서)."""
         ...
-
-    def evaluate(self, current_id: str) -> dict: ...
-
-    def prepare_coaching(self, source: str) -> dict | None: ...
 
     def get_feedback(self) -> list[Feedback]:
         """입력: 없음 / 출력: 문항별 코칭 목록(B 연결 전에는 빈 목록일 수 있음)."""
@@ -89,5 +132,5 @@ class ResultProvider(Protocol):
         ...
 
 
-class SessionGateway(SessionStarter, QuestionProvider, AnswerRecorder, ResultProvider, Protocol):
-    """네 포트를 모두 구현한 D 연동 구현체의 타입. 사용처: app.py(조립 루트)."""
+class SessionGateway(SessionStarter, QuestionProvider, AnswerRecorder, CoachingProvider, ResultProvider, Protocol):
+    """다섯 포트를 모두 구현한 D 연동 구현체의 타입. 사용처: app.py(조립 루트)."""

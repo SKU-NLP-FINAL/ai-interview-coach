@@ -1,8 +1,8 @@
 """Streamlit adapter for D's session, using sample questions until B is connected."""
 import json
 import os
-from threading import Lock, RLock
-from services.retry_coaching import Coach, PROMPT
+from threading import Event, Lock, RLock
+from services.retry_coaching import COACH_MODEL_TIMEOUT, Coach, PROMPT
 
 from services.portfolio_questions import generate_questions
 from dataclasses import asdict
@@ -38,6 +38,8 @@ class SampleSessionGateway:
         self.slots = {}
         self.coach = Coach(self.api_key or os.getenv("OPENAI_API_KEY"))
         self.advice = {}
+        self.advice_lock = Lock()
+        self.advice_pending = {}
         self.session_lock = RLock()
         self.evaluations = {}
         self.evaluation_lock = Lock()
@@ -47,23 +49,52 @@ class SampleSessionGateway:
         return list(self.bases.values())
 
     def prepare_coaching(self, source):
-        records = self.session.records()
-        if not any(a["base_answer_id"] == source and a["status"] == "completed" for a in records["attempts"]):
-            raise ValueError("완료한 기본 답변을 선택하세요.")
-        if source not in self.advice:
+        with self.session_lock:
+            records = self.session.records()
+            if not any(a["base_answer_id"] == source and a["status"] == "completed" for a in records["attempts"]):
+                raise ValueError("완료한 기본 답변을 선택하세요.")
             answer = next(a for a in self.list_answers() if a.answer_id == source)
-            self.advice[source] = self.coach.prepare(self.bases[answer.question_id].text, answer)
-        prepared = self.advice[source]
+            question_text = self.bases[answer.question_id].text
+        leader = False
+        with self.advice_lock:
+            if source in self.advice:
+                prepared = self.advice[source]
+                return prepared[1] if prepared else None
+            waiter = self.advice_pending.get(source)
+            if waiter is None:
+                waiter = Event()
+                self.advice_pending[source] = waiter
+                leader = True
+        if not leader:
+            waiter.wait(timeout=COACH_MODEL_TIMEOUT + 5)
+            with self.advice_lock:
+                if source in self.advice:
+                    prepared = self.advice[source]
+                    return prepared[1] if prepared else None
+            raise ValueError("코칭 준비가 완료되지 않았습니다. 다시 시도하세요.")
+        succeeded = False
+        prepared = None
+        try:
+            prepared = self.coach.prepare(question_text, answer)
+            succeeded = True
+        finally:
+            with self.advice_lock:
+                if succeeded:
+                    self.advice[source] = prepared
+                self.advice_pending.pop(source, None)
+                waiter.set()
         return prepared[1] if prepared else None
 
     def issue_ids(self, question_id, source_answer_id=None):
         goal = None
         if source_answer_id is not None:
-            if not any(a.answer_id == source_answer_id and a.question_id == question_id for a in self.list_answers()):
-                raise ValueError("같은 문항의 완료 답변을 선택하세요.")
+            with self.session_lock:
+                if not any(a.answer_id == source_answer_id and a.question_id == question_id for a in self.list_answers()):
+                    raise ValueError("같은 문항의 완료 답변을 선택하세요.")
             goal = self.prepare_coaching(source_answer_id)
-        slot = (self.session.start_attempt(question_id, goal) if question_id in self.bases
-                else self.slots[question_id])
+        with self.session_lock:
+            slot = (self.session.start_attempt(question_id, goal) if question_id in self.bases
+                    else self.slots[question_id])
         return IssuedIds(slot.attempt_id, slot.answer_id, goal)
 
     def submit_answer(self, answer):
@@ -106,7 +137,8 @@ class SampleSessionGateway:
         self.session.choose_follow_up(answer_id, choice)
 
     def get_feedback(self):
-        return [pair[0] for pair in self.advice.values() if pair]
+        with self.advice_lock:
+            return [pair[0] for pair in self.advice.values() if pair]
 
     def evaluation_key(self, pair, goal):
         return (self.session.session_id, pair["previous_answer_id"], pair["current_answer_id"],

@@ -18,7 +18,7 @@ from requests import RequestException
 
 from ui.interview import position_label
 from ui.models import ConfirmedAnswer, Feedback, Question
-from ui.ports import ResultProvider
+from ui.ports import ResultProvider, RetryEvaluator
 from ui.self_intro import (
     SELF_INTRO_SECONDS,
     latest_intro_answer,
@@ -141,7 +141,7 @@ def count_status(
     """카드 캡션에 붙일 짧은 집계 표시를 정한다(순수 함수). 화면의 모든 집계 표시가 이 함수 한 곳에서 나온다.
 
     출처: data-contract "결과 D → C", 코드 리뷰(2026-12-09) 1·2번, 재리뷰(2026-12-09) 2·3번.
-    연관 함수: is_excluded(), is_counted(), _render_answer_card(status=...). 긴 안내는 counted_elsewhere_note()가 따로 만든다.
+    연관 함수: is_excluded(), is_counted(), render_answer_card(status=...). 긴 안내는 counted_elsewhere_note()가 따로 만든다.
     입력:
         answer: 확정 답변
         topics: 기본 질문 question_id → topic
@@ -170,7 +170,7 @@ def counted_elsewhere_note(
 
     다시 답한 최근 시도가 아직 미완료여서 집계에서 빠졌고, 같은 문항의 이전 완료 시도가 대신 집계되는 경우에만 붙인다.
     출처: data-contract "결과 D → C"(기본 문항별 최신 완료 시도), 재리뷰(2026-12-09) 1번, 3차 리뷰(2026-12-09) 3번.
-    연관 함수: is_excluded(), counted_previous_questions() → counted_questions, _render_answer_card(note=...)
+    연관 함수: is_excluded(), counted_previous_questions() → counted_questions, render_answer_card(note=...)
     입력:
         answer: 본문 카드의 확정 답변
         topics: 기본 질문 question_id → topic
@@ -240,7 +240,7 @@ def phrase_question_labels(
     return ", ".join(shown)
 
 
-def _render_answer_card(
+def render_answer_card(
     answer: ConfirmedAnswer,
     label: str,
     *,
@@ -323,11 +323,11 @@ def _render_intro_card(
     status: str | None = None,
     note: str | None = None,
 ) -> None:
-    """"답변별 기록"의 첫 카드인 1분 자기소개. 다른 답변 카드와 같은 형태(_render_answer_card)로 그린다.
+    """"답변별 기록"의 첫 카드인 1분 자기소개. 다른 답변 카드와 같은 형태(render_answer_card)로 그린다.
 
     출처: 개발계획서 2쪽 "문항별 결과 예시" — 문항·시간·직무, 잘한 점, 보완할 점, 재연습 문장(첫 문장 표시는 동욱님 요청으로 제거, 2026-12-08).
     연관 함수: ui.self_intro.latest_intro_answer()가 고른 답변, count_status() → status, counted_elsewhere_note() → note,
-              _render_answer_card(...), _intro_details(...)
+              render_answer_card(...), _intro_details(...)
     입력:
         question: 1분 자기소개 Question(self_intro_question 결과)
         answer: 표시할 확정 답변, 아직 답하지 않았으면 None
@@ -344,8 +344,8 @@ def _render_intro_card(
             st.markdown(f"**{label}**")
             st.caption("1분 자기소개를 아직 답하지 않았습니다.")
         return
-    _render_answer_card(answer, label, status=status, feedback=feedback, clip_store=clip_store,
-                        intro_details=_intro_details(answer, target_role), note=note)
+    render_answer_card(answer, label, status=status, feedback=feedback, clip_store=clip_store,
+                       intro_details=_intro_details(answer, target_role), note=note)
 
 
 PREVIOUS_ATTEMPTS_NOTICE = (
@@ -369,7 +369,7 @@ def _render_previous_attempts(
           data-contract "재연습과 실패 처리"(이전 답변은 D에 남는다), "결과 D → C"(최신 완료 시도), 코드 리뷰(2026-12-09) 1·2번.
     연관 함수: split_attempts() → previous, counted_previous_questions() → 펼침 여부, previous_attempt_count() → 창 제목 건수,
               answer_labels() → 카드 제목,
-              count_status() → 집계 표시, _render_answer_card()
+              count_status() → 집계 표시, render_answer_card()
     입력:
         previous: 이전 시도 답변(제출 순서)
         topics: 기본 질문 question_id → topic
@@ -386,12 +386,18 @@ def _render_previous_attempts(
     with st.expander(f"이전 시도 {count}건 보기", icon=":material/history:", expanded=expanded):
         st.caption(PREVIOUS_ATTEMPTS_NOTICE)
         for answer in previous:
-            _render_answer_card(answer, labels[answer.answer_id],
-                                status=count_status(answer, topics, selected, in_previous_window=True),
-                                feedback=feedback_by_answer.get(answer.answer_id), clip_store=clip_store)
+            render_answer_card(answer, labels[answer.answer_id],
+                               status=count_status(answer, topics, selected, in_previous_window=True),
+                               feedback=feedback_by_answer.get(answer.answer_id), clip_store=clip_store)
 
 
-def _render_comparisons(results, comparisons, answers):
+def render_comparisons(results: RetryEvaluator, comparisons, answers):
+    """문항별 재연습 전후 비교 및 목표 기반 평가 결과 카드를 그린다.
+
+    입력: results(RetryEvaluator), comparisons(retry_comparisons 목록), answers(ConfirmedAnswer 목록)
+    출력: 없음(화면).
+    출처: docs/retry-coaching-design.md, PR #11 리뷰 권장 10번.
+    """
     by_id = {a.answer_id: a for a in answers}
     for pair in comparisons:
         with st.container(border=True):
@@ -454,7 +460,7 @@ def render_results(
           제출 순서) → "이전 시도 N건 보기"(있을 때만, 집계에 쓰이는 이전 시도가 있으면 펼침·없으면 접힘)
           → 여러 답변에서 반복된 표현 → 재연습 안내·돌아가기 버튼(동욱님 요청, 2026-12-08)
     연관 함수: split_attempts(), counted_previous_questions(), count_status(), counted_elsewhere_note(), _render_intro_card(),
-              _render_answer_card(), _render_previous_attempts(), ui.self_intro.latest_intro_answer()
+              render_answer_card(), _render_previous_attempts(), ui.self_intro.latest_intro_answer()
     """
     result = results.get_result()
     all_answers = results.list_answers()
@@ -489,9 +495,9 @@ def render_results(
     for answer in answers:
         if intro_answer is not None and answer.answer_id == intro_answer.answer_id:
             continue  # 위 1분 자기소개 카드에 이미 표시했다
-        _render_answer_card(answer, labels[answer.answer_id], **card_marks(answer),
-                            feedback=feedback_by_answer.get(answer.answer_id), clip_store=clip_store)
-    _render_comparisons(results, result.retry_comparisons, all_answers)
+        render_answer_card(answer, labels[answer.answer_id], **card_marks(answer),
+                           feedback=feedback_by_answer.get(answer.answer_id), clip_store=clip_store)
+    render_comparisons(results, result.retry_comparisons, all_answers)
     _render_previous_attempts(previous, topics, selected, feedback_by_answer, clip_store)
 
     st.subheader("여러 답변에서 반복된 표현")
