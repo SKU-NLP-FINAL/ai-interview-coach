@@ -106,6 +106,9 @@ elif stage == "interview":
         transcriber,
         st.session_state["clip_store"],
         on_finish=lambda: go_to("results"),
+        # 샘플 질문 안내는 샘플 구현일 때만(PR #8 리뷰 1번). 속성이 없는 게이트웨이(B·HTTP)는 숨긴다.
+        # 연관: ui.sample_gateway.SampleSessionGateway.uses_sample_questions → render_interview(sample_notice)
+        sample_notice=getattr(gateway, "uses_sample_questions", False),
     )
     if position:
         position_slot.caption(f"현재 {position}")

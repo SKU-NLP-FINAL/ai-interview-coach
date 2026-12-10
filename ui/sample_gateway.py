@@ -10,6 +10,12 @@ DEFAULT_SAMPLE_PATH = Path(__file__).resolve().parents[1] / "samples" / "session
 
 
 class SampleSessionGateway:
+    # 샘플 질문(samples/session.json)으로 진행하는 구현임을 화면에 알리는 선택 속성.
+    # 출처: PR #8 리뷰 1번(LeeJJang1님, 2026-12-10) "샘플 모드일 때만 꼬리질문 안내 표시".
+    # 연관: app.py가 getattr(gateway, "uses_sample_questions", False)로 읽어
+    #       ui.interview.render_interview(sample_notice: bool)에 넘긴다. 속성이 없는 구현(B·HTTP)은 False로 본다.
+    uses_sample_questions = True
+
     def __init__(self, sample_path=DEFAULT_SAMPLE_PATH):
         data = json.loads(Path(sample_path).read_text(encoding="utf-8"))
         self.bases = {q["question_id"]: Question(q["question_id"], q["topic"], q["text"],

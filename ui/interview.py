@@ -87,6 +87,7 @@ def render_interview(
     clip_store: MutableMapping[str, bytes],
     *,
     on_finish: Callable[[], None],
+    sample_notice: bool = False,
 ) -> str | None:
     """면접 진행 화면을 그린다.
 
@@ -96,6 +97,10 @@ def render_interview(
         transcriber: Transcriber
         clip_store: clip_id → 녹음 바이트 저장소
         on_finish: "면접 종료"를 누르면 부를 콜백(app.py가 결과 화면으로 전환)
+        sample_notice: True면 꼬리질문 카드 아래 "샘플 질문으로 연습 중입니다." 안내를 보여 준다.
+            출처: PR #8 리뷰 1번(2026-12-10) — PDF·B 연동 모드에서는 숨긴다.
+            app.py가 게이트웨이의 uses_sample_questions(예: ui.sample_gateway.SampleSessionGateway)로 정한다.
+            기본값 False: 질문 출처를 모르는 구현에서 "샘플"이라고 잘못 안내하지 않는다.
     출력: 현재 위치 라벨(position_label 결과, 예: "Q01 - 꼬리질문 1") — app.py가 사이드바에 표시.
           질문이 없으면 None
     """
@@ -141,7 +146,8 @@ def render_interview(
         with st.container(border=True):
             st.subheader(f"꼬리질문 {depth} · {question.question_id}")
             st.markdown(follow_up.text)
-            st.caption("샘플 질문으로 연습 중입니다.")
+            if sample_notice:
+                st.caption("샘플 질문으로 연습 중입니다.")
             if st.session_state.get(paused_key):
                 position = position_label(question.question_id, depth, paused=True)
                 if st.button("이어 답하기", key=f"resume_{parent_id}"):
