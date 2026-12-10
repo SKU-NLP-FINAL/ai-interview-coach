@@ -78,7 +78,7 @@ def test_text_answer_confirm_once_then_follow_up_and_results():
     at.button(key="iv_finish").click().run()
     assert not at.exception
     assert at.session_state["stage"] == "results"
-    assert at.metric[0].value == "1 / 3"
+    assert at.metric[0].value == "1 / 10"
 
 
 def test_voice_answer_is_transcribed_and_editable():
@@ -463,7 +463,7 @@ def test_results_keep_counted_previous_attempt_visible_after_unfinished_retry():
 
     at.button(key="iv_finish").click().run()
     assert not at.exception
-    assert at.metric[0].value == "1 / 3"
+    assert at.metric[0].value == "1 / 10"
     # 재리뷰 1번·3차 리뷰 3번: 본문 카드가 별도 줄로 집계된 이전 시도를 가리킨다
     # (창 펼침은 test_results.py::test_previous_window_passes_expanded_to_expander에서 검사)
     card = at.get_by_key(f"res_card_{retry}")

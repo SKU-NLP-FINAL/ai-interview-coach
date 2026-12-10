@@ -34,9 +34,9 @@ def _answer(gateway, question, raw, confirmed=None, mode="voice"):
     )
 
 
-def test_sample_has_three_questions_starting_with_self_intro():
+def test_sample_has_ten_questions_starting_with_self_intro():
     questions = _gateway().list_questions()
-    assert len(questions) == 3
+    assert len(questions) == 10
     assert questions[0].topic == "1분 자기소개"
 
 
@@ -47,7 +47,7 @@ def test_v2_sample_lists_only_base_questions_and_parses_feedback():
           samples/session.json(#1 docs/team-setup과 동일한 v2 샘플).
     대상 함수: SampleSessionGateway.__init__ / list_questions / get_result, ui.models.Feedback(**row)
     입력: 저장소 samples/session.json(꼬리질문 F01~F03 포함)
-    출력: list_questions() = follow_up_of가 null인 Q01~Q03, total_questions 3, feedback 행이 retry_sentence까지 그대로 생성됨
+    출력: list_questions() = follow_up_of가 null인 Q01~Q10, total_questions 10, feedback 행이 retry_sentence까지 그대로 생성됨
     """
     import json
 
@@ -60,9 +60,9 @@ def test_v2_sample_lists_only_base_questions_and_parses_feedback():
 
     gateway = _gateway()
     listed = [q.question_id for q in gateway.list_questions()]
-    assert listed == ["Q01", "Q02", "Q03"]
+    assert listed == [f"Q{i:02}" for i in range(1, 11)]
     assert not follow_up_ids & set(listed)
-    assert gateway.get_result().total_questions == 3
+    assert gateway.get_result().total_questions == 10
 
     rows = data["feedback"]
     feedback = [Feedback(**row) for row in rows]  # retry_sentence 키 때문에 TypeError가 나면 안 된다
@@ -120,7 +120,7 @@ def test_result_keeps_latest_answer_and_counts_raw_phrases():
     result = gateway.get_result()
     assert result.selected_answer_ids == (new.answer_id, other.answer_id)
     assert result.completed_questions == 2  # 꼬리질문 답변은 기본 문항 완료 수에 넣지 않는다
-    assert result.total_questions == 3
+    assert result.total_questions == 10
     phrase = result.repeated_phrases[0]
     assert (phrase.phrase, phrase.occurrences, phrase.question_ids) == ("저는 일단", 6, tuple(matched_ids))
 
@@ -174,3 +174,29 @@ def test_result_excludes_phrase_seen_only_once():
     gateway = _gateway()
     gateway.submit_answer(_answer(gateway, gateway.list_questions()[0], "저는 일단 한 번만 말했습니다."))
     assert gateway.get_result().repeated_phrases == ()
+
+
+def test_uses_sample_questions_true_before_and_after_sample_start():
+    """PR #8 리뷰 1번: 샘플 질문으로 진행하면 꼬리질문 샘플 안내를 켠다.
+
+    대상 함수: SampleSessionGateway.uses_sample_questions(입력 없음 → bool).
+    입력 흐름: start_session 전 / start_session(SessionInput, pdf_bytes=None) 후. 출력: 둘 다 True.
+    """
+    gateway = SampleSessionGateway()
+    assert gateway.uses_sample_questions is True
+    gateway.start_session(SessionInput(target_role="IT 기술영업"))
+    assert gateway.uses_sample_questions is True
+
+
+def test_uses_sample_questions_false_when_started_with_pdf(monkeypatch):
+    """PR #8 리뷰 1번 + archive 브랜치 PDF 질문 생성: PDF로 시작하면 샘플 안내를 끈다.
+
+    대상 함수: SampleSessionGateway.start_session(session_input, pdf_bytes) → sample_mode=False
+              → uses_sample_questions(입력 없음 → bool).
+    입력 흐름: services.portfolio_questions.generate_questions(pdf, role, job_description, api_key)
+              → (질문 목록, 근거 목록)을 OpenAI 호출 없이 빈 결과로 바꿔 끼운다. 출력: False.
+    """
+    monkeypatch.setattr("ui.sample_gateway.generate_questions", lambda *args: ([], []))
+    gateway = SampleSessionGateway(api_key="test-key")
+    gateway.start_session(SessionInput(target_role="IT 기술영업"), b"%PDF-1.4 fake")
+    assert gateway.uses_sample_questions is False

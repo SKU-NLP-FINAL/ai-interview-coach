@@ -18,6 +18,7 @@ import hashlib
 from collections.abc import MutableMapping
 
 import streamlit as st
+from requests import RequestException
 
 from services.speech import Transcriber, TranscriptionError
 from ui.models import ConfirmedAnswer, InputMode, Question, make_confirmed_answer
@@ -105,7 +106,14 @@ def _on_confirm(
     )
     recorder.submit_answer(answer)  # 같은 answer_id 재제출은 D가 무시한다
     if clip_id is not None and f"{k}_audio_bytes" in state:
-        clip_store[clip_id] = state[f"{k}_audio_bytes"]
+        data = state[f"{k}_audio_bytes"]
+        if getattr(recorder, "token", None):
+            try:
+                recorder.upload_audio(ids.answer_id, data)
+            except RequestException:
+                state[f"{k}_pending_upload"] = (answer, data)
+                return
+        clip_store[clip_id] = data
     state[f"{k}_answer"] = answer
 
 
@@ -155,6 +163,27 @@ def render_answer_input(
     state = st.session_state
     answer: ConfirmedAnswer | None = state.get(f"{k}_answer")
 
+    pending = state.get(f"{k}_pending_upload")
+    if pending:
+        saved, data = pending
+        st.warning("답변은 저장됐지만 녹음 전송을 확인하지 못했습니다.")
+        if st.button("녹음 다시 전송", key=f"{k}_retry_upload"):
+            try:
+                recorder.upload_audio(saved.answer_id, data)
+            except RequestException:
+                st.error("녹음 전송에 실패했습니다. 연결을 확인하세요.")
+            else:
+                clip_store[saved.clip_id] = data
+                state[f"{k}_answer"] = saved
+                del state[f"{k}_pending_upload"]
+                st.rerun()
+        return None
+    ids = state.get(f"{k}_ids")
+    if ids and ids.practice_goal:
+        goal = ids.practice_goal
+        st.info(f"이번 연습 목표 · {goal['goal_text']}")
+        for criterion in goal["criteria"]:
+            st.write("• " + criterion["text"])
     if answer is not None:
         st.success(answer.confirmed_text, title="답변을 확정했습니다", icon=":material/check_circle:")
         if question.follow_up_of is None:

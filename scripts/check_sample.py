@@ -10,14 +10,16 @@ def index_by(rows, field):
 
 
 def validate(data):
-    assert data["schema_version"] == "2.0"
+    assert data["schema_version"] in ("2.0", "2.1")
     pages = index_by(data["pages"], "page")
     evidence = index_by(data["evidence"], "evidence_id")
     questions = index_by(data["questions"], "question_id")
     answers = index_by(data["answers"], "answer_id")
     attempts = index_by(data["attempts"], "attempt_id")
     bases = {k: q for k, q in questions.items() if q["follow_up_of"] is None}
-    assert [(k, q["topic"]) for k, q in bases.items()] == [
+    expected_count = 10 if data["schema_version"] == "2.1" else 3
+    assert list(bases) == [f"Q{i:02}" for i in range(1, expected_count + 1)]
+    assert [(k, q["topic"]) for k, q in bases.items()][:3] == [
         ("Q01", "1분 자기소개"), ("Q02", "지원 동기"), ("Q03", "강점과 약점")
     ]
     for item in evidence.values():
@@ -26,7 +28,9 @@ def validate(data):
     # Each confirmed answer can lead to at most one next question.
     next_question = {}
     for qid, question in questions.items():
-        assert question["evidence_ids"] and set(question["evidence_ids"]) <= evidence.keys()
+        assert set(question["evidence_ids"]) <= evidence.keys()
+        if qid in bases and int(qid[1:]) >= 4:
+            assert question["evidence_ids"]
         parent = question["parent_answer_id"]
         if qid in bases:
             assert parent is None

@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "2.1",
   "session_id": "S01",
   "target_role": "IT 기술영업",
   "job_description": null,
@@ -39,21 +39,16 @@
     {
       "question_id": "Q01",
       "topic": "1분 자기소개",
-      "text": "기술영업에 연결되는 강점과 경험을 담아 1분간 소개해 주세요.",
-      "evidence_ids": [
-        "E01",
-        "E04"
-      ],
+      "text": "1분 동안 자신을 소개해 주세요.",
+      "evidence_ids": [],
       "follow_up_of": null,
       "parent_answer_id": null
     },
     {
       "question_id": "Q02",
       "topic": "지원 동기",
-      "text": "고객 응대 경험의 어떤 부분이 기술영업 지원으로 이어졌나요?",
-      "evidence_ids": [
-        "E01"
-      ],
+      "text": "이 직무에 지원한 이유는 무엇인가요?",
+      "evidence_ids": [],
       "follow_up_of": null,
       "parent_answer_id": null
     },
@@ -61,8 +56,76 @@
       "question_id": "Q03",
       "topic": "강점과 약점",
       "text": "자신의 강점과 약점을 경험과 함께 설명해 주세요.",
+      "evidence_ids": [],
+      "follow_up_of": null,
+      "parent_answer_id": null
+    },
+    {
+      "question_id": "Q04",
+      "topic": "포트폴리오",
+      "text": "매장에서 고객 문의를 맡았을 때 가장 어려웠던 요청은 무엇인가요?",
+      "evidence_ids": [
+        "E01"
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
+    },
+    {
+      "question_id": "Q05",
+      "topic": "포트폴리오",
+      "text": "고객의 요청을 정확히 이해했는지 어떻게 확인했나요?",
       "evidence_ids": [
         "E02"
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
+    },
+    {
+      "question_id": "Q06",
+      "topic": "포트폴리오",
+      "text": "고객에게 제시할 선택지를 어떤 기준으로 골랐나요?",
+      "evidence_ids": [
+        "E02"
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
+    },
+    {
+      "question_id": "Q07",
+      "topic": "포트폴리오",
+      "text": "서비스 시연을 준비하면서 맡은 역할은 무엇이었나요?",
+      "evidence_ids": [
+        "E03"
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
+    },
+    {
+      "question_id": "Q08",
+      "topic": "포트폴리오",
+      "text": "시연 준비 중 팀의 의견이 갈렸다면 어떻게 조율했나요?",
+      "evidence_ids": [
+        "E03"
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
+    },
+    {
+      "question_id": "Q09",
+      "topic": "포트폴리오",
+      "text": "팀원에게 기술 용어를 설명할 때 어떤 예시를 들었나요?",
+      "evidence_ids": [
+        "E04"
+      ],
+      "follow_up_of": null,
+      "parent_answer_id": null
+    },
+    {
+      "question_id": "Q10",
+      "topic": "포트폴리오",
+      "text": "그 설명을 팀원이 이해했는지 어떻게 확인했나요?",
+      "evidence_ids": [
+        "E04"
       ],
       "follow_up_of": null,
       "parent_answer_id": null
@@ -154,7 +217,7 @@
       "A01"
     ],
     "completed_questions": 1,
-    "total_questions": 3,
+    "total_questions": 10,
     "repeated_phrases": [
       {
         "phrase": "저는 일단",
@@ -164,6 +227,7 @@
         ]
       }
     ],
+    "retry_comparisons": [],
     "retry_question_id": "Q01"
   },
   "assessments": [

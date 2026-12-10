@@ -3,7 +3,7 @@
 출처:
 - 개발계획서 1쪽 "2 질문 준비"(1번은 1분 자기소개), "3 영상 답변"
 - 분담표 C "고정 질문으로 기본·꼬리 답변을 각각 녹음하고 수정·확정한다."
-- 공통 JSON v2의 기본 3문항과 중간 종료
+- 공통 JSON v2의 기본 10문항과 중간 종료
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, MutableMapping
 
 import streamlit as st
+from requests import RequestException
 
 from services.speech import Transcriber
 from ui.answer_input import render_answer_input
@@ -167,6 +168,32 @@ def render_interview(
             position = position_label(question.question_id, 2, completed=True)
 
     result = provider.get_result()
+    if base and base.answer_id in result.selected_answer_ids:
+        source = base.answer_id
+        prepared_key = f"coaching_{source}"
+        if prepared_key not in st.session_state and st.button("답변 피드백 받기", key=f"prepare_{source}"):
+            try:
+                st.session_state[prepared_key] = provider.prepare_coaching(source)
+            except (ValueError, RequestException) as exc:
+                st.warning(f"코칭을 준비하지 못했습니다. 일반 다시 답하기를 이용할 수 있습니다. {exc}")
+        if prepared_key in st.session_state:
+            if st.session_state[prepared_key]:
+                feedback = next(f for f in provider.get_feedback() if f.answer_id == source)
+                st.text(feedback.quote)
+                st.write(feedback.strength, feedback.improvement)
+                if st.button("이 피드백으로 다시 연습", key=f"practice_{source}"):
+                    try:
+                        ids = recorder.issue_ids(question.question_id, source)
+                    except (ValueError, RequestException) as exc:
+                        st.warning(f"재연습을 시작하지 못했습니다. {exc}")
+                    else:
+                        prefix = f"ans_{question.question_id}"
+                        version = st.session_state.get(f"{prefix}_ver", 0) + 1
+                        st.session_state[f"{prefix}_ver"] = version
+                        st.session_state[f"{prefix}_v{version}_ids"] = ids
+                        st.rerun()
+            else:
+                st.caption("구체적인 목표를 정할 근거가 부족합니다. 다시 답하기로 연습하세요.")
     progress.progress(result.completed_questions / total, text=f"완료 {result.completed_questions} / {total}")
 
     with st.container(horizontal=True):

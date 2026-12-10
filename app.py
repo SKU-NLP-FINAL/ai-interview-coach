@@ -17,8 +17,11 @@ from __future__ import annotations
 import os
 
 import streamlit as st
+import requests
+from ui import library
 
 from services.speech import DEFAULT_TRANSCRIBE_MODEL, FakeTranscriber, OpenAITranscriber, Transcriber
+from ui.http_gateway import HttpSessionGateway
 from ui.intake import render_intake
 from ui.interview import render_interview
 from ui.ports import SessionGateway
@@ -53,7 +56,8 @@ def build_transcriber(api_key: str | None, model: str) -> Transcriber:
 
 def build_gateway() -> SessionGateway:
     """입력: 없음 / 출력: D 연동 구현. D 세션 저장과 샘플 질문을 연결한다."""
-    return SampleSessionGateway()
+    url = os.environ.get("INTERVIEW_API_URL")
+    return HttpSessionGateway(url) if url else SampleSessionGateway(api_key=read_setting("OPENAI_API_KEY"))
 
 
 def go_to(stage: str) -> None:
@@ -75,6 +79,67 @@ st.session_state.setdefault("stage", "intake")
 st.session_state.setdefault("clip_store", {})
 
 gateway: SessionGateway = st.session_state["gateway"]
+def archive_screen(action):
+    try:
+        action()
+    except requests.HTTPError as exc:
+        if exc.response.status_code == 401 and gateway.token:
+            st.session_state.clear()
+            st.rerun()
+        detail = exc.response.json().get("detail", "")
+        st.error(detail if isinstance(detail, str) and detail else "입력값과 계정을 확인하세요.")
+    except (ValueError, requests.RequestException) as exc:
+        st.error(str(exc))
+
+
+def back_to_library():
+    token, url = gateway.token, gateway.base_url
+    st.session_state.clear()
+    client = HttpSessionGateway(url)
+    client.token = token
+    st.session_state.update(gateway=client, stage="library")
+
+
+history_mode = False
+if isinstance(gateway, HttpSessionGateway):
+    if "archive_enabled" not in st.session_state:
+        try:
+            st.session_state["archive_enabled"] = gateway.request("GET", "/features").json()["history"]
+        except requests.RequestException:
+            st.error("면접 API에 연결할 수 없습니다.")
+            st.stop()
+    history_mode = st.session_state["archive_enabled"]
+if history_mode:
+    if not gateway.token:
+        archive_screen(lambda: library.login(gateway))
+        st.stop()
+    if st.sidebar.button("로그아웃"):
+        def sign_out():
+            gateway.request("POST", "/logout")
+            st.session_state.clear()
+            st.rerun()
+        archive_screen(sign_out)
+        st.stop()
+    stage = st.session_state["stage"]
+    if stage in ("intake", "library"):
+        archive_screen(lambda: library.library(gateway))
+        st.stop()
+    if stage == "history":
+        st.sidebar.button("내 연습 자료", on_click=back_to_library)
+        archive_screen(lambda: library.review(gateway))
+        st.stop()
+
+
+def finish_interview():
+    if history_mode:
+        def save():
+            sid = gateway.request("POST", gateway.path + "/finish").json()["id"]
+            library.open_record(gateway, sid)
+        archive_screen(save)
+    else:
+        go_to("results")
+
+
 api_key = read_setting("OPENAI_API_KEY")
 transcribe_model = read_setting("OPENAI_TRANSCRIBE_MODEL") or DEFAULT_TRANSCRIBE_MODEL
 transcriber = build_transcriber(api_key, transcribe_model)
@@ -88,13 +153,21 @@ with st.sidebar:
         # 위치는 아래 render_interview()가 돌려준 뒤에 채우므로 자리만 먼저 잡는다.
         st.caption(session_input.target_role)
         position_slot = st.empty()
-    st.button("처음부터 다시", key="reset", icon=":material/restart_alt:", on_click=reset_session)
+    if history_mode:
+        st.button("연습 중단 후 내 자료로", on_click=back_to_library)
+    else:
+        st.button("처음부터 다시", key="reset", icon=":material/restart_alt:", on_click=reset_session)
 
 stage = st.session_state["stage"]
 if stage == "intake":
     submission = render_intake()
     if submission is not None:
-        st.session_state["session_id"] = gateway.start_session(submission.session_input)
+        try:
+            with st.spinner("면접 질문을 준비하고 있습니다."):
+                st.session_state["session_id"] = gateway.start_session(submission.session_input, submission.pdf_bytes)
+        except ValueError as exc:
+            st.error(str(exc))
+            st.stop()
         st.session_state["session_input"] = submission.session_input
         st.session_state["pdf_bytes"] = submission.pdf_bytes  # TODO(A 연결): services/portfolio.py로 전달
         go_to("interview")
@@ -105,9 +178,11 @@ elif stage == "interview":
         gateway,
         transcriber,
         st.session_state["clip_store"],
-        on_finish=lambda: go_to("results"),
-        # 샘플 질문 안내는 샘플 구현일 때만(PR #8 리뷰 1번). 속성이 없는 게이트웨이(B·HTTP)는 숨긴다.
-        # 연관: ui.sample_gateway.SampleSessionGateway.uses_sample_questions → render_interview(sample_notice)
+        # 기록 보관 모드면 보관 화면, 아니면 결과 화면으로 간다(archive 브랜치 finish_interview, 출력 없음).
+        on_finish=finish_interview,
+        # 샘플 질문 안내는 샘플 질문으로 진행할 때만(PR #8 리뷰 1번). 속성이 없는 게이트웨이(HTTP 등)는 숨긴다.
+        # 연관: ui.sample_gateway.SampleSessionGateway.uses_sample_questions(입력 없음 → bool,
+        #       start_session(pdf_bytes=None)이면 True) → ui.interview.render_interview(sample_notice: bool)
         sample_notice=getattr(gateway, "uses_sample_questions", False),
     )
     if position:
