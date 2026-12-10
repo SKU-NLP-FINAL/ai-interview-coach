@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Uplo
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from api.history import User, live_access, require_run, router
+from api.history import User, live_access, read_upload_limited, require_run, router
 from core.archive import archive
 from ui.models import ConfirmedAnswer, SessionInput
 from ui.sample_gateway import SampleSessionGateway
@@ -65,14 +65,16 @@ def start_session(user: Annotated[str | None, Depends(live_access)], target_role
                         pdf: Annotated[UploadFile | None, File()] = None):
     attachment = None
     if user:
+        if not (material_id or "").strip():
+            raise HTTPException(422, "연습 자료를 선택하세요.")
         material = archive().material(user, material_id)
         if not material:
-            raise HTTPException(404, "연습 자료를 선택하세요.")
+            raise HTTPException(404, "연습 자료를 찾을 수 없습니다.")
         target_role, job_description = material["role"], material["description"]
         if material["pdf"]:
             attachment = (archive().files / material["pdf"]).read_bytes()
     elif pdf:
-        attachment = pdf.file.read()
+        attachment = read_upload_limited(pdf)
     if not target_role.strip():
         raise HTTPException(422, "지원 직무를 입력하세요.")
     gateway = SampleSessionGateway()
@@ -90,13 +92,13 @@ def start_session(user: Annotated[str | None, Depends(live_access)], target_role
 @live.post("/sessions/{sid}/attempts", status_code=201)
 def start_attempt(sid: str, body: StartAttempt):
     session = session_for(sid)
+    try:
+        ids = session.gateway.issue_ids(body.question_id, body.source_answer_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     with session.lock:
-        try:
-            ids = session.gateway.issue_ids(body.question_id, body.source_answer_id)
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
         session.reservations[ids.answer_id] = (ids.attempt_id, body.question_id)
-        return ids
+    return ids
 
 
 @live.put("/sessions/{sid}/attempts/{tid}/answers/{aid}")
@@ -164,11 +166,25 @@ def change_state(sid: str, tid: str, body: ChangeState):
 @live.post("/sessions/{sid}/answers/{source}/practice-goal")
 def prepare_goal(sid: str, source: str):
     session = session_for(sid)
-    with session.lock:
+    try:
+        return session.gateway.prepare_coaching(source)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@live.delete("/sessions/{sid}")
+def discard_session(sid: str, user: Annotated[str | None, Depends(live_access)]):
+    existed = sessions.pop(sid, None) is not None
+    if user:
         try:
-            return session.gateway.prepare_coaching(source)
+            removed = archive().discard_run(user, sid)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+        if not existed and not removed:
+            raise HTTPException(404, "면접 회차를 찾을 수 없습니다.")
+    elif not existed:
+        raise HTTPException(404, "면접 회차를 찾을 수 없습니다.")
+    return {"deleted": True}
 
 
 @live.post("/sessions/{sid}/retry-comparisons/{current_answer_id}/evaluation")
@@ -192,7 +208,7 @@ def result(sid: str):
 def upload_audio(sid: str, aid: str, user: User, clip: Annotated[UploadFile, File()]):
     require_run(user, sid)
     session = session_for(sid)
-    data = clip.file.read()
+    data = read_upload_limited(clip)
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise HTTPException(422, "WAV 녹음을 확인하세요.")
     with session.lock:

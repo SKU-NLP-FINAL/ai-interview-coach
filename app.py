@@ -83,10 +83,16 @@ def archive_screen(action):
     try:
         action()
     except requests.HTTPError as exc:
-        if exc.response.status_code == 401 and gateway.token:
+        if exc.response is not None and exc.response.status_code == 401 and gateway.token:
             st.session_state.clear()
             st.rerun()
-        detail = exc.response.json().get("detail", "")
+        detail = ""
+        if exc.response is not None:
+            try:
+                payload = exc.response.json()
+                detail = payload.get("detail", "") if isinstance(payload, dict) else ""
+            except ValueError:
+                detail = ""
         st.error(detail if isinstance(detail, str) and detail else "입력값과 계정을 확인하세요.")
     except (ValueError, requests.RequestException) as exc:
         st.error(str(exc))
@@ -98,6 +104,15 @@ def back_to_library():
     client = HttpSessionGateway(url)
     client.token = token
     st.session_state.update(gateway=client, stage="library")
+
+
+def abort_practice():
+    if getattr(gateway, "path", None):
+        try:
+            gateway.request("DELETE", gateway.path)
+        except requests.RequestException:
+            pass
+    back_to_library()
 
 
 history_mode = False
@@ -126,7 +141,7 @@ if history_mode:
         st.stop()
     if stage == "history":
         st.sidebar.button("내 연습 자료", on_click=back_to_library)
-        archive_screen(lambda: library.review(gateway))
+        archive_screen(lambda: library.review(gateway, st.session_state["history_id"]))
         st.stop()
 
 
@@ -134,7 +149,7 @@ def finish_interview():
     if history_mode:
         def save():
             sid = gateway.request("POST", gateway.path + "/finish").json()["id"]
-            library.open_record(gateway, sid)
+            library.open_record(sid)
         archive_screen(save)
     else:
         go_to("results")
@@ -154,7 +169,8 @@ with st.sidebar:
         st.caption(session_input.target_role)
         position_slot = st.empty()
     if history_mode:
-        st.button("연습 중단 후 내 자료로", on_click=back_to_library)
+        st.button("연습 중단 후 내 자료로", on_click=abort_practice)
+        st.caption("중단하면 현재 회차와 녹음은 저장되지 않습니다. 저장하려면 면접 종료를 누르세요.")
     else:
         st.button("처음부터 다시", key="reset", icon=":material/restart_alt:", on_click=reset_session)
 
@@ -173,6 +189,7 @@ if stage == "intake":
         go_to("interview")
         st.rerun()
 elif stage == "interview":
+    uploader = gateway if history_mode and isinstance(gateway, HttpSessionGateway) and gateway.token else None
     position = render_interview(
         gateway,
         gateway,
@@ -180,6 +197,9 @@ elif stage == "interview":
         st.session_state["clip_store"],
         # 기록 보관 모드면 보관 화면, 아니면 결과 화면으로 간다(archive 브랜치 finish_interview, 출력 없음).
         on_finish=finish_interview,
+        coaching=gateway,
+        results=gateway,
+        uploader=uploader,
         # 샘플 질문 안내는 샘플 질문으로 진행할 때만(PR #8 리뷰 1번). 속성이 없는 게이트웨이(HTTP 등)는 숨긴다.
         # 연관: ui.sample_gateway.SampleSessionGateway.uses_sample_questions(입력 없음 → bool,
         #       start_session(pdf_bytes=None)이면 True) → ui.interview.render_interview(sample_notice: bool)
