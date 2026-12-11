@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from types import SimpleNamespace
-from typing import get_protocol_members
+from typing_extensions import get_protocol_members
 
 import pytest
 from fastapi.testclient import TestClient

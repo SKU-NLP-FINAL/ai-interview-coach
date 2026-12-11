@@ -19,7 +19,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+
 
 
 # =========================================================
@@ -30,7 +30,7 @@ def extract_pages(pdf_path: str) -> dict:
 
     pages = []
 
-    with pymupdf.open(pdf_path) as doc:
+    with (pymupdf.open(stream=pdf_path, filetype="pdf") if isinstance(pdf_path, bytes) else pymupdf.open(pdf_path)) as doc:
 
         for page_number, page in enumerate(doc, start=1):
 
@@ -51,7 +51,7 @@ def extract_pages(pdf_path: str) -> dict:
 # 2. 근거 추출
 # =========================================================
 
-def extract_evidence(pages: list[dict]) -> list[dict]:
+def extract_evidence(pages: list[dict], client=None) -> list[dict]:
 
     if not pages:
         return []
@@ -68,9 +68,10 @@ def extract_evidence(pages: list[dict]) -> list[dict]:
         for page in pages
     )
 
+    client = client or OpenAI()
     # API 호출
     response = client.responses.create(
-        model="gpt-6-luna",
+        model=os.getenv("OPENAI_EVIDENCE_MODEL", "gpt-4.1-mini"),
         input=[
             {
                 "role": "system",
@@ -357,7 +358,7 @@ def extract_evidence(pages: list[dict]) -> list[dict]:
     ) -> tuple[bool, str]:
 
         response = client.responses.create(
-            model="gpt-6-luna",
+            model=os.getenv("OPENAI_EVIDENCE_MODEL", "gpt-4.1-mini"),
             input=[
                 {
                     "role": "system",

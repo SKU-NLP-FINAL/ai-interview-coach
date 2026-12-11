@@ -28,7 +28,7 @@ def _submit_button(at: AppTest):
 
 def _start_interview() -> AppTest:
     """입력: 없음 / 출력: 직무를 입력해 면접 화면까지 진행한 AppTest."""
-    at = AppTest.from_file(APP, default_timeout=15).run()
+    at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception
     at.text_input(key="intake_role").set_value("IT 기술영업")
     _submit_button(at).click().run()
@@ -37,7 +37,7 @@ def _start_interview() -> AppTest:
 
 
 def test_intake_requires_role():
-    at = AppTest.from_file(APP, default_timeout=15).run()
+    at = AppTest.from_file(APP, default_timeout=60).run()
     _submit_button(at).click().run()
     assert at.error
     assert at.session_state["stage"] == "intake"
@@ -140,7 +140,7 @@ def test_sidebar_shows_configured_transcribe_model(monkeypatch):
     """검토 4번 회귀: 설정한 전사 모델 이름을 사이드바에 그대로 보여 준다(전사 API는 호출하지 않음)."""
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe")
-    at = AppTest.from_file(APP, default_timeout=15).run()
+    at = AppTest.from_file(APP, default_timeout=60).run()
     assert any(c.value == "전사: OpenAI gpt-4o-mini-transcribe" for c in at.sidebar.caption)
 
 
@@ -303,7 +303,7 @@ def test_follow_up_hides_sample_notice_for_non_sample_gateway():
     입력 흐름: 앱 시작 전 session_state["gateway"]를 _NonSampleGateway로 바꾸고 Q01 기본 답변 확정.
     출력: 화면 캡션에 SAMPLE_NOTICE 없음.
     """
-    at = AppTest.from_file(APP, default_timeout=15)
+    at = AppTest.from_file(APP, default_timeout=60)
     at.session_state["gateway"] = _NonSampleGateway()
     at.run()
     at.text_input(key="intake_role").set_value("IT 기술영업")

@@ -14,6 +14,11 @@ from pathlib import Path
 from uuid import uuid4
 
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
 class Archive:
     """팀 계정·공고 자료·종료 회차 스냅샷·WAV 녹음을 로컬 SQLite와 파일 디렉터리에 보관한다.
 

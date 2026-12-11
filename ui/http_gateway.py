@@ -50,6 +50,8 @@ class HttpSessionGateway:
                 raise ValueError(str(detail or "입력값을 확인하세요.")) from exc
             raise
         self.path = "/sessions/" + data["session_id"]
+        self.evidence = data.get("evidence", [])
+        self.uses_sample_questions = data.get("sample_mode", False)
         self.questions = [Question(**q) for q in data["questions"]]
         self.attempts.clear()
         self.slots.clear()
@@ -122,6 +124,9 @@ class HttpSessionGateway:
 
     def get_feedback(self):
         return [Feedback(**f) for f in self._result()["feedback"]]
+
+    def follow_up_texts(self):
+        return self._result().get("follow_up_texts", {})
 
     def get_result(self):
         row = self._result()

@@ -129,6 +129,9 @@ def render_interview(
         else:
             st.subheader(f"{question.question_id} · {question.topic}")
             st.markdown(question.text)
+            for source in getattr(provider, "evidence", []):
+                if source["evidence_id"] in question.evidence_ids:
+                    st.caption(f"PDF {source['page']}쪽 · {source['quote']}")
         base = render_answer_input(
             question, recorder, transcriber, clip_store, key_prefix=f"ans_{question.question_id}", uploader=uploader
         )

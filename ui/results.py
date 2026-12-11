@@ -361,6 +361,8 @@ def _render_previous_attempts(
     selected: Collection[str],
     feedback_by_answer: Mapping[str, Feedback],
     clip_store: Mapping[str, bytes],
+    *,
+    follow_up_texts: Mapping[str, str] | None = None,
 ) -> None:
     """다시 답하기 전 답변이 어디에 저장되어 있는지 알려 주는 창. 펼치면 이전 시도 카드를 보여 준다.
 
@@ -381,6 +383,10 @@ def _render_previous_attempts(
     if not previous:
         return
     labels = answer_labels(previous, topics)
+    if follow_up_texts:
+        for answer in previous:
+            if answer.question_id in follow_up_texts:
+                labels[answer.answer_id] += " · " + follow_up_texts[answer.question_id]
     expanded = bool(counted_previous_questions(previous, topics, selected))
     count = previous_attempt_count(previous, topics)  # 꼬리 답변은 빼고 시도 수만 센다
     with st.expander(f"이전 시도 {count}건 보기", icon=":material/history:", expanded=expanded):
@@ -483,6 +489,10 @@ def render_results(
     # 화면 순서(동욱님 요청, 2026-12-08): 답변별 기록(1분 자기소개 카드 → 나머지 답변) → 반복된 표현 → 재연습 안내·버튼
     st.subheader("답변별 기록")
     labels = answer_labels(answers, topics)  # answer_id → "Q01 - 꼬리질문 1" 등(꼬리질문 UUID 비노출)
+    follow_up_texts = getattr(results, "follow_up_texts", lambda: {})()
+    for answer in answers:
+        if answer.question_id in follow_up_texts:
+            labels[answer.answer_id] += " · " + follow_up_texts[answer.question_id]
     intro = self_intro_question(questions)
     intro_answer = None
     if not answers:
@@ -498,7 +508,7 @@ def render_results(
         render_answer_card(answer, labels[answer.answer_id], **card_marks(answer),
                            feedback=feedback_by_answer.get(answer.answer_id), clip_store=clip_store)
     render_comparisons(results, result.retry_comparisons, all_answers)
-    _render_previous_attempts(previous, topics, selected, feedback_by_answer, clip_store)
+    _render_previous_attempts(previous, topics, selected, feedback_by_answer, clip_store, follow_up_texts=follow_up_texts)
 
     st.subheader("여러 답변에서 반복된 표현")
     # 어디부터를 반복으로 볼지는 D 집계가 정한다. 화면은 받은 결과를 그대로 보여 준다(DDD: 규칙은 도메인 쪽).

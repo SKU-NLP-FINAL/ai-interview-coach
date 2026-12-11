@@ -9,17 +9,9 @@ from fastapi.testclient import TestClient
 from api.app import app, sessions
 
 
-def test_session_http_contract(monkeypatch):
+def test_session_http_contract(monkeypatch, pdf_model):
     client = TestClient(app)
-    attachment = b"%PDF-1.4 test"
-    def parse(**kwargs):
-        assert kwargs["input"][0]["content"][0]["file_data"].startswith("data:application/pdf;base64,")
-        questions = [portfolio.PortfolioPrompt(question=f"프로젝트 경험 {i}?", page=1, quote="서비스 시연")
-                     for i in range(7)]
-        return SimpleNamespace(output_parsed=portfolio.PortfolioSet(questions=questions))
-
-    monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(portfolio, "OpenAI", lambda **kw: SimpleNamespace(responses=SimpleNamespace(parse=parse)))
+    attachment = pdf_model
     created = client.post("/sessions", data={"target_role": "기술영업"},
                           files={"pdf": ("sample.pdf", attachment, "application/pdf")})
     assert created.status_code == 201

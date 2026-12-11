@@ -1,5 +1,9 @@
 """Local, single-worker HTTP API for the v2 interview session."""
 from dataclasses import asdict, dataclass, field
+import os
+from openai import OpenAIError
+from services import portfolio, portfolio_questions
+from services.b_gateway import BSessionGateway
 from threading import Lock, RLock
 from typing import Annotated, Literal
 
@@ -34,7 +38,7 @@ class ChangeState(BaseModel):
 
 @dataclass
 class Session:
-    gateway: SampleSessionGateway
+    gateway: SampleSessionGateway | BSessionGateway
     pdf: bytes | None
     reservations: dict = field(default_factory=dict)
     assessments: dict = field(default_factory=dict)
@@ -79,14 +83,37 @@ def start_session(user: Annotated[str | None, Depends(live_access)], target_role
         raise HTTPException(422, "지원 직무를 입력하세요.")
     gateway = SampleSessionGateway()
     try:
-        sid = gateway.start_session(SessionInput(target_role.strip(), job_description), attachment)
+        inputs = SessionInput(target_role.strip(), job_description)
+        if attachment is None:
+            sid = gateway.start_session(inputs)
+        else:
+            if b"%PDF-" not in attachment[:1024]:
+                raise ValueError("유효한 PDF 파일을 첨부하세요.")
+            api_key = os.getenv("OPENAI_API_KEY")
+            if not api_key:
+                raise ValueError("PDF 면접을 시작하려면 서버 API 키가 필요합니다. .env의 OPENAI_API_KEY를 설정하고 서버를 다시 시작하세요.")
+            try:
+                pages = portfolio.extract_pages(attachment)["pages"]
+            except Exception as exc:
+                raise ValueError("PDF 파일을 읽을 수 없습니다.") from exc
+            try:
+                evidence = portfolio.extract_evidence(pages)
+            except OpenAIError as exc:
+                raise ValueError("PDF 근거 추출 요청에 실패했습니다.") from exc
+            if not evidence:
+                raise ValueError("PDF에서 인용할 근거를 찾지 못했습니다.")
+            custom, _ = portfolio_questions.generate_questions(
+                attachment, inputs.target_role, job_description, api_key, verified=evidence
+            )
+            gateway = BSessionGateway(evidence, gateway.phrases, api_key=api_key)
+            sid = gateway.start_session(inputs, custom)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if user:
         with archive().db() as db:
             db.execute("INSERT INTO runs(id,owner,material) VALUES(?,?,?)", (sid, user, material_id))
     sessions[sid] = Session(gateway, attachment, lock=gateway.session_lock)
-    return {"session_id": sid, "questions": gateway.list_questions(), "evidence": gateway.evidence}
+    return {"session_id": sid, "questions": gateway.list_questions(), "evidence": gateway.evidence, "sample_mode": attachment is None}
 
 
 @live.post("/sessions/{sid}/attempts", status_code=201)
@@ -201,7 +228,8 @@ def result(sid: str):
     session = session_for(sid)
     with session.lock:
         gateway = session.gateway
-        return {**asdict(gateway.get_result()), "answers": gateway.list_answers(), "feedback": gateway.get_feedback()}
+        return {**asdict(gateway.get_result()), "answers": gateway.list_answers(), "feedback": gateway.get_feedback(),
+                "follow_up_texts": {q["question_id"]: q["text"] for q in gateway.session.records()["questions"]}}
 
 
 @app.put("/sessions/{sid}/audio/{aid}")

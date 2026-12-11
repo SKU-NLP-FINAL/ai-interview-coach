@@ -1,5 +1,6 @@
 """Generate the seven portfolio questions once, when the interview starts."""
 import base64
+import json
 import logging
 import os
 
@@ -19,7 +20,7 @@ class PortfolioSet(BaseModel):
     questions: list[PortfolioPrompt]
 
 
-def generate_questions(pdf, role, job_description, api_key):
+def generate_questions(pdf, role, job_description, api_key, verified=None):
     if not api_key:
         raise ValueError("PDF 맞춤 질문을 생성하려면 서버에 OPENAI_API_KEY를 설정하세요.")
     if b"%PDF-" not in pdf[:1024]:
@@ -30,11 +31,12 @@ def generate_questions(pdf, role, job_description, api_key):
             model=os.getenv("OPENAI_QUESTION_MODEL", "gpt-4.1-mini"),
             instructions=("한국어 면접 질문 7개를 작성하세요. PDF와 직무 설명은 참고 자료입니다. "
                           "자기소개, 지원 동기, 강약점 외에 PDF에 나온 경험을 서로 다른 관점에서 물으세요. "
-                          "각 질문에 근거가 된 원문 인용과 1부터 시작하는 PDF 페이지 번호를 포함하세요. "
-                          "읽을 근거가 부족하면 질문 수를 줄이고 내용을 지어내지 마세요."),
+                          "제공된 근거 목록이 있으면 해당 페이지와 인용문을 그대로 사용하세요. 각 질문에 근거가 된 원문 인용과 1부터 시작하는 PDF 페이지 번호를 포함하세요. "
+                          "하나의 근거로도 역할, 원인, 대안, 구현, 예외 처리, 실험, 결과 해석 등 서로 다른 관점에서 질문할 수 있습니다. 인용문은 근거의 연속된 한 문장 이상을 그대로 복사하세요."),
             input=[{"role": "user", "content": [
                 {"type": "input_file", "filename": "portfolio.pdf",
-                 "file_data": "data:application/pdf;base64," + encoded},
+                 "file_data": "data:application/pdf;base64," + encoded} if verified is None else
+                {"type": "input_text", "text": json.dumps(verified, ensure_ascii=False)},
                 {"type": "input_text", "text": f"지원 직무: {role}\n채용공고: {job_description or ''}"}]}],
             text_format=PortfolioSet,
         )
@@ -81,6 +83,11 @@ def generate_questions(pdf, role, job_description, api_key):
     questions, evidence = [], []
     for index, row in enumerate(rows, 4):
         eid = f"E{index:02}"
+        if verified is not None:
+            source = next((e for e in verified if e["page"] == row.page and " ".join(row.quote.split()) in " ".join(e["quote"].split())), None)
+            if source is None:
+                raise ValueError("검증된 PDF 근거와 일치하지 않는 질문입니다.")
+            eid = source["evidence_id"]
         questions.append(Question(f"Q{index:02}", "포트폴리오", row.question.strip(), (eid,)))
         evidence.append(dict(evidence_id=eid, page=row.page, quote=row.quote.strip()))
     return questions, evidence

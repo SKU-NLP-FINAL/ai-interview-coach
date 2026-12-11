@@ -5,8 +5,13 @@
 B의 질문 생성·답변 코칭·평가 기능을 D의 InterviewSession에 연결한다.
 """
 
+import os
+from threading import Lock, RLock
+
 from core.session import InterviewSession, BASE_QUESTION_IDS
+from services.retry_coaching import Coach, PROMPT
 from ui.models import (
+    IssuedIds,
     Question,
     Feedback,
     SessionResult,
@@ -25,9 +30,10 @@ from services.coach import (
 class BSessionGateway:
     """C 화면에서 사용할 B-D 통합 Gateway."""
 
-    def __init__(self, evidence=None, phrases=()):
+    def __init__(self, evidence=None, phrases=(), api_key=None):
         self.evidence = evidence or []
         self.phrases = tuple(phrases)
+        self.api_key = api_key
 
         self.session = None
         self.target_role = ""
@@ -44,11 +50,17 @@ class BSessionGateway:
         self.follow_up_questions = {}
         self.follow_up_slots = {}
 
+        self.coach = None
+        self.advice = {}
+        self.session_lock = RLock()
+        self.evaluations = {}
+        self.evaluation_lock = Lock()
+
     # --------------------------------------------------
     # 세션 시작
     # --------------------------------------------------
 
-    def start_session(self, session_input):
+    def start_session(self, session_input, custom_questions=()):
         """새 면접 세션을 시작한다."""
 
         self.target_role = session_input.target_role
@@ -65,6 +77,11 @@ class BSessionGateway:
             job_posting=self.job_description or "",
         )
 
+        from services.questions import make_question, normalize_evidence
+        evidence = normalize_evidence(self.evidence)
+        for q in custom_questions:
+            sources = [e for e in evidence if e["evidence_id"] in q.evidence_ids]
+            generated.append(make_question(q.question_id, q.topic, q.text, "경험을 구체적으로 설명한다.", sources))
         self.questions = []
         self.question_data = {}
 
@@ -87,6 +104,12 @@ class BSessionGateway:
         self.follow_up_questions = {}
         self.follow_up_slots = {}
 
+        self.coach = Coach(self.api_key or os.getenv("OPENAI_API_KEY"))
+        self.advice = {}
+        self.session_lock = RLock()
+        self.evaluations = {}
+        self.evaluation_lock = Lock()
+
         return self.session.session_id
 
     # --------------------------------------------------
@@ -97,14 +120,35 @@ class BSessionGateway:
         """Q01~Q03 기본 질문을 반환한다."""
         return list(self.questions)
 
-    def issue_ids(self, question_id):
+    def prepare_coaching(self, source):
+        if self.session is None:
+            raise RuntimeError("먼저 면접 세션을 시작해야 합니다.")
+
+        records = self.session.records()
+        if not any(a["base_answer_id"] == source and a["status"] == "completed" for a in records["attempts"]):
+            raise ValueError("완료한 기본 답변을 선택하세요.")
+
+        if source not in self.advice:
+            answer = next(a for a in self.list_answers() if a.answer_id == source)
+            self.advice[source] = self.coach.prepare(self.question_data[answer.question_id]["text"], answer)
+
+        prepared = self.advice[source]
+        return prepared[1] if prepared else None
+
+    def issue_ids(self, question_id, source_answer_id=None):
         """기본 질문 또는 꼬리질문의 답변 ID를 발급한다."""
 
         if self.session is None:
             raise RuntimeError("먼저 면접 세션을 시작해야 합니다.")
 
+        goal = None
+        if source_answer_id is not None:
+            if not any(a.answer_id == source_answer_id and a.question_id == question_id for a in self.list_answers()):
+                raise ValueError("같은 문항의 완료 답변을 선택하세요.")
+            goal = self.prepare_coaching(source_answer_id)
+
         if question_id in BASE_QUESTION_IDS:
-            slot = self.session.start_attempt(question_id)
+            slot = self.session.start_attempt(question_id, goal)
 
         elif question_id in self.follow_up_slots:
             slot = self.follow_up_slots[question_id]
@@ -114,11 +158,10 @@ class BSessionGateway:
 
         self.slots[slot.answer_id] = slot
 
-        from ui.models import IssuedIds
-
         return IssuedIds(
             attempt_id=slot.attempt_id,
             answer_id=slot.answer_id,
+            practice_goal=goal,
         )
 
     # --------------------------------------------------
@@ -322,12 +365,61 @@ class BSessionGateway:
         return list(self.confirmed_answers.values())
 
     def get_feedback(self):
-        return list(self.feedback.values())
+        merged = dict(self.feedback)
+        for aid, pair in self.advice.items():
+            if pair:
+                merged[aid] = pair[0]
+        return list(merged.values())
+
+    def follow_up_texts(self):
+        if self.session is None:
+            return {}
+        return {q["question_id"]: q["text"] for q in self.session.records()["questions"]}
+
+    def evaluation_key(self, pair, goal):
+        return (self.session.session_id, pair["previous_answer_id"], pair["current_answer_id"],
+                goal["rubric_version"], self.coach.model, PROMPT)
+
+    def evaluate(self, current_id):
+        if self.session is None:
+            raise RuntimeError("먼저 면접 세션을 시작해야 합니다.")
+
+        with self.session_lock:
+            pair = next((p for p in self.get_result().retry_comparisons
+                         if p["current_answer_id"] == current_id and p.get("practice_goal")), None)
+            if pair is None:
+                raise ValueError("평가할 완료 시도 쌍이 없습니다.")
+            goal = pair["practice_goal"]
+            key = self.evaluation_key(pair, goal)
+            with self.evaluation_lock:
+                cached = self.evaluations.get(key)
+                if cached and cached["status"] != "failed":
+                    return cached
+                self.evaluations[key] = {"status": "pending"}
+            texts = {a.answer_id: a.confirmed_text for a in self.list_answers()}
+        try:
+            evaluation = self.coach.evaluate(self.question_data[pair["question_id"]]["text"], goal,
+                                             texts[pair["previous_answer_id"]], texts[current_id])
+            evaluation.update(model=self.coach.model, prompt_version=PROMPT, rubric_version=goal["rubric_version"])
+        except ValueError as exc:
+            evaluation = dict(status="failed", reason=str(exc))
+        except Exception:
+            evaluation = dict(status="failed", reason="평가 결과를 처리하지 못했습니다.")
+        with self.evaluation_lock:
+            self.evaluations[key] = evaluation
+        return evaluation
 
     def get_result(self):
         result = self.session.get_result(
             phrases=self.phrases,
         )
+        for pair in result.get("retry_comparisons", ()):
+            goal = pair.get("practice_goal")
+            if goal:
+                with self.evaluation_lock:
+                    evaluation = self.evaluations.get(self.evaluation_key(pair, goal))
+                if evaluation:
+                    pair["evaluation"] = evaluation
 
         repeated_phrases = tuple(
             RepeatedPhrase(
@@ -344,6 +436,7 @@ class BSessionGateway:
             total_questions=result["total_questions"],
             repeated_phrases=repeated_phrases,
             retry_question_id=result["retry_question_id"],
+            retry_comparisons=tuple(result.get("retry_comparisons", ())),
         )
 
     # --------------------------------------------------

@@ -29,6 +29,11 @@ from ui.results import render_results
 from ui.sample_gateway import SampleSessionGateway
 
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
 def read_setting(name: str) -> str | None:
     """설정값을 읽는다.
 

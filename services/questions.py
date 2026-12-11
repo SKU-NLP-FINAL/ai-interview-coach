@@ -152,7 +152,7 @@ def create_fallback_questions(
         ),
         make_question(
             "Q02",
-            "지원동기",
+            "지원 동기",
             f"{job} 직무에 지원한 이유와 해당 직무를 선택한 계기를 설명해 주세요.",
             "지원 동기와 직무 선택 이유를 확인한다.",
             q02_evidence,

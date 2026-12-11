@@ -1,18 +1,35 @@
 # 자기소개서 기반 AI 모의면접
 
-자연어처리 기말 프로젝트 · 2026년 12월 1일~14일 · 경철님, 석현님, 동욱님, 정현님
+## Windows · macOS에서 처음 실행하기
 
-사용자가 자기소개서 PDF와 지원 직무를 입력하면 기본 질문 10개를 준비한다. 공통 3문항 뒤에 PDF 근거 질문 7개를 배치한다. 기본 문항마다 꼬리질문을 최대 두 개 진행한다. 사용자는 질문별로 음성을 녹음하거나 텍스트로 답한다. 결과에서 자신의 영상을 다시 보고, 첫 문장을 어떻게 바꿀지와 여러 답변에서 어떤 표현을 반복했는지 확인한다.
+Git과 [uv](https://docs.astral.sh/uv/getting-started/installation/)를 설치하고 저장소 루트에서 실행한다. PR 검증은 통합 브랜치를 선택한다.
 
-## 처음 실행하기
-
-이 첫 커밋에는 공통 데이터 예시와 검증 도구가 들어 있다. Python 3.11을 팀 기준으로 제안한다. 저장소 최상위에서 아래 명령을 실행하면 API 키나 패키지 설치 없이 팀 데이터가 맞물리는지 확인할 수 있다. Windows에서는 python3 대신 py -3을 사용할 수 있다.
-
-```bash
-python3 scripts/check_sample.py
+```sh
+git clone -b integration/team-runtime-dec11 https://github.com/SKU-NLP-FINAL/ai-interview-coach.git
+cd ai-interview-coach
+uv sync --locked --python 3.11
 ```
 
-예상 출력은 `OK: 10 base questions / 1 completed / 2 phrase occurrences`이다. 샘플에는 완료한 첫 시도와 중간에 보류한 재연습이 들어 있다. 앱 실행 명령과 실제 모델 설정은 최초 Streamlit 앱 PR에서 추가한다.
+Windows PowerShell은 `Copy-Item .env.example .env`, macOS는 `cp .env.example .env`로 설정 파일을 만든다. 실제 PDF 질문·음성 전사·재연습 목표 평가를 사용하려면 .env의 OPENAI_API_KEY에 본인 키를 입력한다. PDF와 전사 음성은 해당 기능을 사용할 때 모델 공급자로 전송된다. 키 없이 PDF를 생략하면 샘플 질문, 텍스트 답변, 고정 전사 예시, 기록 저장·복습을 확인할 수 있다. 일반 답변 코칭과 꼬리질문 판단은 규칙 기반이다. 카메라 영상은 후속 범위다.
+
+**터미널 1**에서 계정을 처음 한 번 생성하고 API를 실행한다. 계정을 만들 때 비밀번호를 직접 입력한다.
+
+```sh
+uv run --locked python -m core.archive demo
+uv run --locked uvicorn api.app:app --host 127.0.0.1 --port 8011
+```
+
+**터미널 2**를 같은 저장소에서 열고 화면을 실행한다.
+
+```sh
+uv run --locked streamlit run app.py --server.address 127.0.0.1 --server.port 8511
+```
+
+브라우저에서 http://127.0.0.1:8511 에 접속한다. API 문서는 http://127.0.0.1:8011/docs 에 있다. 로그인 → 내 연습 자료에 직무와 `samples/interview.pdf` 등록 → 연습 시작 → Q04 이후 PDF 페이지·인용 확인 → 녹음 후 전사 수정·확정 또는 텍스트 입력 → 꼬리질문 → 완료 문항 다시 답하기 → 면접 종료 순으로 확인한다. 복습 화면에서 두 시도의 답변과 녹음을 확인한다. 두 터미널에서 Ctrl+C로 종료한 뒤 같은 폴더에서 다시 실행하면 종료한 기록이 남는다. 진행 중 기록은 종료 버튼으로 먼저 저장한다.
+
+자동 검증은 `uv run --locked python scripts/check_sample.py`와 `uv run --locked python -m pytest -q`로 실행한다. 테스트는 합성 WAV와 대체 모델 응답을 사용한다.
+
+## 팀 협업 기록
 
 ## 역할과 모듈 경계
 
