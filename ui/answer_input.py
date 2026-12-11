@@ -265,6 +265,7 @@ def render_answer_input(
         if f"{k}_raw" not in state:
             st.caption("녹음을 마치면 원본 전사가 아래에 나타납니다.")
             return None
+        st.badge("전사 확인 · 내용을 수정한 뒤 확정하세요", icon=":material/edit_note:", color="green")
         st.caption(f"원본 전사 ({state.get(f'{k}_seconds', 0.0):.0f}초) — 반복 표현 집계에 그대로 쓰입니다.")
         st.text(state[f"{k}_raw"])
         st.text_area(

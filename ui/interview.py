@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from collections.abc import Callable, MutableMapping
 
 import streamlit as st
@@ -119,8 +120,13 @@ def render_interview(
     index = min(st.session_state.setdefault(INDEX_KEY, 0), total - 1)
     question = questions[index]
 
+    st.html(Path(__file__).with_name("interview_design.html"), unsafe_allow_javascript=True)
+    st.html(
+        f'<div class="iv-progress"><div><small>현재 질문</small>'
+        f'<strong>{index + 1:02d}</strong> <span>/ {total:02d}</span></div>'
+        f'<meter aria-label="현재 질문" min="0" max="{total}" value="{index + 1}"></meter></div>'
+    )
     progress = st.empty()
-    st.caption(f"현재 문항 {index + 1} / {total}")
     intro = self_intro_question(questions)
     is_intro = intro is not None and question.question_id == intro.question_id
     with st.container(border=True, key=f"iv_card_{question.question_id}"):

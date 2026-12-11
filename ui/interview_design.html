@@ -1,0 +1,59 @@
+<style>
+.iv-progress {padding:22px 26px;border-radius:18px;background:#143f43;color:#eefaf6;font-family:inherit;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.iv-progress small {display:block;color:#b5ded5;font-weight:600;font-size:14px}
+.iv-progress strong {font-size:clamp(28px,5vw,42px);line-height:1.25;letter-spacing:-.04em}
+.iv-progress span {font-size:17px;color:#b5ded5}
+.iv-progress meter {width:38%;height:12px;accent-color:#55d8b7}
+[class*="st-key-iv_card_"] {border-radius:18px;border-top:4px solid #278675}
+[class*="st-key-iv_card_"] h3 {letter-spacing:-.035em}
+.iv-mic-status {display:block;width:fit-content;margin:6px 0 10px;padding:6px 12px;border-radius:8px;background:#e3f4ef;color:#154e47;font:600 15px/1.5 sans-serif}
+.iv-mic-status[data-state=recording] {background:#ffe4de;color:#8d271a}
+.iv-mic-status[data-state=waiting],.iv-mic-status[data-state=blocked] {background:#fff0c9;color:#694600}
+</style>
+<script>
+(() => {
+  if (window.interviewMicStatus) return;
+  window.interviewMicStatus = true;
+  const selector = '[data-testid="stAudioInput"]';
+  let permission;
+  const pending = new WeakSet();
+  function refresh() {
+    document.querySelectorAll(selector).forEach(widget => {
+      const record = widget.querySelector('button[aria-label="Record"]');
+      const stop = widget.querySelector('button[aria-label*="stop" i]');
+      let state = 'ready', label = '녹음 준비 · 마이크 버튼을 누르세요';
+      if (stop) {
+        pending.delete(widget);
+        state = 'recording'; label = '● 녹음 중 · 마치면 정지하세요';
+      } else if (permission?.state === 'denied') {
+        state = 'blocked'; label = '마이크 차단 · 사이트 권한을 확인하거나 텍스트로 답하세요';
+      } else if (record && pending.has(widget) && permission?.state !== 'granted') {
+        state = 'waiting'; label = '마이크 권한 대기 · Chrome에서 허용을 선택하세요';
+      } else if (!record && widget.querySelector('audio')) {
+        state = 'recorded'; label = '녹음 완료';
+      }
+      let badge = widget.querySelector('.iv-mic-status');
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'iv-mic-status';
+        badge.setAttribute('role','status');
+        widget.prepend(badge);
+      }
+      if (badge.dataset.state !== state) {
+        badge.dataset.state = state;
+        badge.textContent = label;
+      }
+    });
+  }
+  document.addEventListener('click', event => {
+    const button = event.target.closest?.('button[aria-label="Record"]');
+    const widget = button?.closest(selector);
+    if (widget) { pending.add(widget); refresh(); }
+  }, true);
+  navigator.permissions?.query({name:'microphone'}).then(result => {
+    permission = result; result.addEventListener('change',refresh); refresh();
+  }).catch(() => {});
+  new MutationObserver(refresh).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-label']});
+  refresh();
+})();
+</script>
