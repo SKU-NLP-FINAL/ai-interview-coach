@@ -29,8 +29,8 @@
         state = 'blocked'; label = '마이크 차단 · 사이트 권한을 확인하거나 텍스트로 답하세요';
       } else if (record && pending.has(widget) && permission?.state !== 'granted') {
         state = 'waiting'; label = '마이크 권한 대기 · Chrome에서 허용을 선택하세요';
-      } else if (!record && widget.querySelector('audio')) {
-        state = 'recorded'; label = '녹음 완료';
+      } else if (widget.querySelector('button[aria-label^="Clear recording"]')) {
+        state = 'recorded'; label = '녹음 완료 · 전사 내용을 확인하세요';
       }
       let badge = widget.querySelector('.iv-mic-status');
       if (!badge) {
