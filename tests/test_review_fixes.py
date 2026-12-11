@@ -16,6 +16,7 @@ from core.archive import archive, store
 from services import portfolio, portfolio_questions
 from services.b_gateway import BSessionGateway
 from services.retry_coaching import Advice, Coach
+from tests.helpers import make_wav
 from ui.models import ConfirmedAnswer, Question, SessionInput
 from ui.sample_gateway import SampleSessionGateway
 
@@ -517,3 +518,209 @@ def test_pr9_evidence_formats_and_linebreak_quote_compatibility(monkeypatch):
     b_gw = BSessionGateway(evidence=evidence, api_key="offline-test")
     b_gw.start_session(SessionInput("백엔드"), custom_questions)
     assert [q.question_id for q in b_gw.list_questions()] == [f"Q{i:02}" for i in range(1, 11)]
+
+
+
+def test_portfolio_questions_matches_semantic_verified_content_and_quoted_text(monkeypatch):
+    """semantic_verified 근거의 content 문장(따옴표 포함)은 매칭되고, 근거 밖 문장·잘못된 페이지는 거부된다."""
+    pdf = _make_pdf("Sample PDF text for unit testing.")
+    verified = [
+        {
+            "evidence_id": "E01",
+            "page": 3,
+            "quote": "던 구조를 바꿨습니다. 연결을 유지하는 기능은 공통 서비스로 옮겼습니다.",
+            "source_quote": "던 구조를 바꿨습니다. 연결을 유지하는 기능은 공통 서비스로 옮겼습니다.",
+            "content": "프론트엔드 방송 연결 구조를 공통 서비스로 옮겨 화면 이동 후에도 연결이 유지되게 개선했습니다.",
+            "verification": "semantic_verified",
+        }
+    ]
+
+    def set_quotes(page, quote):
+        monkeypatch.setattr(
+            portfolio_questions,
+            "OpenAI",
+            lambda **kw: SimpleNamespace(
+                responses=SimpleNamespace(
+                    parse=lambda **pkw: SimpleNamespace(
+                        output_parsed=portfolio_questions.PortfolioSet(
+                            questions=[
+                                portfolio_questions.PortfolioPrompt(
+                                    question=f"맞춤 질문 {i}?",
+                                    page=page,
+                                    quote=quote if i == 0 else "연결을 유지하는 기능은 공통 서비스로 옮겼습니다.",
+                                )
+                                for i in range(7)
+                            ]
+                        )
+                    )
+                )
+            ),
+        )
+
+    for ok_quote in (
+        "공통 서비스로 옮겨 화면 이동 후에도 연결이 유지되게 개선했습니다.",
+        '"공통 서비스로 옮겨 화면 이동 후에도 연결이 유지되게 개선했습니다."',
+        "“연결을 유지하는 기능은 공통 서비스로 옮겼습니다.”",
+    ):
+        set_quotes(3, ok_quote)
+        questions, _ = portfolio_questions.generate_questions(
+            pdf, "프론트엔드", "React", "offline-test", verified=verified
+        )
+        assert len(questions) == 7
+        assert questions[0].evidence_ids == ("E01",)
+
+    for bad_page, bad_quote in (
+        (3, "근거에 전혀 없는 임의 문장입니다."),
+        (3, '""'),
+        (2, "공통 서비스로 옮겨 화면 이동 후에도 연결이 유지되게 개선했습니다."),
+    ):
+        set_quotes(bad_page, bad_quote)
+        with pytest.raises(ValueError, match="검증된 PDF 근거와 일치하지 않는 질문"):
+            portfolio_questions.generate_questions(
+                pdf, "프론트엔드", "React", "offline-test", verified=verified
+            )
+
+
+def test_delete_material_api_and_library_ui(tmp_path, monkeypatch):
+    """연습 자료 삭제 API 및 UI: 비로그인 401, 타 계정 404, 소유자 삭제 시 DB·파일·메모리 정리 및 기록 존재 시 확인 절차를 거친다."""
+    monkeypatch.setenv("INTERVIEW_DATA_DIR", str(tmp_path))
+    store.cache_clear()
+    archive().create_user("alice", "pw")
+    archive().create_user("bob", "pw")
+    client = TestClient(app)
+    alice_tok = client.post("/login", json={"username": "alice", "password": "pw"}).json()["token"]
+    bob_tok = client.post("/login", json={"username": "bob", "password": "pw"}).json()["token"]
+    alice_hdr = {"Authorization": "Bearer " + alice_tok}
+    bob_hdr = {"Authorization": "Bearer " + bob_tok}
+
+    pdf = _make_pdf("Sample PDF resume.")
+    mid = client.post(
+        "/materials",
+        data={"title": "공고1", "role": "보안관제", "version": "v1"},
+        files={"pdf": ("resume.pdf", pdf, "application/pdf")},
+        headers=alice_hdr,
+    ).json()["id"]
+
+    with archive().db() as db:
+        pdf_name = db.execute("SELECT pdf FROM materials WHERE id=?", (mid,)).fetchone()[0]
+    assert (archive().files / pdf_name).exists()
+
+    # 진행 중인 회차와 종료 회차(WAV 포함) 생성
+    monkeypatch.setenv("OPENAI_API_KEY", "offline-test")
+    monkeypatch.setattr(
+        portfolio,
+        "OpenAI",
+        lambda **kw: SimpleNamespace(
+            responses=SimpleNamespace(
+                create=lambda **ckw: SimpleNamespace(output_text=json.dumps({"candidates": [{"quote": "Sample PDF resume."}]}))
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        portfolio_questions,
+        "OpenAI",
+        lambda **kw: SimpleNamespace(
+            responses=SimpleNamespace(
+                parse=lambda **pkw: SimpleNamespace(
+                    output_parsed=portfolio_questions.PortfolioSet(
+                        questions=[
+                            portfolio_questions.PortfolioPrompt(
+                                question=f"질문 {i}?", page=1, quote="Sample PDF resume."
+                            )
+                            for i in range(7)
+                        ]
+                    )
+                )
+            )
+        ),
+    )
+
+    finished_sid = client.post("/sessions", data={"material_id": mid}, headers=alice_hdr).json()["session_id"]
+    slot = client.post(f"/sessions/{finished_sid}/attempts", json={"question_id": "Q01"}, headers=alice_hdr).json()
+    aid = slot["answer_id"]
+    client.put(
+        f"/sessions/{finished_sid}/attempts/{slot['attempt_id']}/answers/{aid}",
+        json=dict(
+            question_id="Q01",
+            input_mode="voice",
+            confirmed_text="음성 답변",
+            raw_transcript="음성 답변",
+            duration_seconds=1,
+            clip_id="CL-" + aid,
+        ),
+        headers=alice_hdr,
+    ).raise_for_status()
+    client.put(
+        f"/sessions/{finished_sid}/audio/{aid}",
+        files={"clip": ("a.wav", make_wav(1))},
+        headers=alice_hdr,
+    ).raise_for_status()
+    client.post(f"/sessions/{finished_sid}/finish", headers=alice_hdr).raise_for_status()
+
+    active_sid = client.post("/sessions", data={"material_id": mid}, headers=alice_hdr).json()["session_id"]
+    assert active_sid in sessions
+
+    with archive().db() as db:
+        wav_name = db.execute("SELECT file FROM recordings WHERE run=?", (finished_sid,)).fetchone()[0]
+    assert (archive().files / wav_name).exists()
+
+    # 비로그인 401, 타 계정 404 및 데이터 보존
+    assert client.delete(f"/materials/{mid}").status_code == 401
+    assert client.delete(f"/materials/{mid}", headers=bob_hdr).status_code == 404
+    assert (archive().files / pdf_name).exists()
+    assert (archive().files / wav_name).exists()
+
+    # 소유자 삭제 시 DB·디스크·메모리 회차 모두 삭제
+    deleted = client.delete(f"/materials/{mid}", headers=alice_hdr)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": True, "deleted_runs": 2}
+    assert active_sid not in sessions
+    assert not (archive().files / pdf_name).exists()
+    assert not (archive().files / wav_name).exists()
+    with archive().db() as db:
+        assert db.execute("SELECT COUNT(*) FROM materials WHERE id=?", (mid,)).fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM runs WHERE material=?", (mid,)).fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM recordings WHERE run=?", (finished_sid,)).fetchone()[0] == 0
+
+    # UI 흐름: 기록 없는 자료 1클릭 삭제 + 종료 기록 있는 자료 확인 후 삭제
+    mid_empty = client.post(
+        "/materials",
+        data={"title": "기록없는자료", "role": "개발", "version": "v1"},
+        headers=alice_hdr,
+    ).json()["id"]
+    mid_with_run = client.post(
+        "/materials",
+        data={"title": "기록있는자료", "role": "개발", "version": "v2"},
+        headers=alice_hdr,
+    ).json()["id"]
+    run_sid = client.post("/sessions", data={"material_id": mid_with_run}, headers=alice_hdr).json()["session_id"]
+    client.post(f"/sessions/{run_sid}/finish", headers=alice_hdr).raise_for_status()
+
+    monkeypatch.setenv("INTERVIEW_API_URL", "http://testserver")
+    monkeypatch.setattr(
+        "ui.http_gateway.requests.request",
+        lambda method, url, timeout, **kwargs: client.request(method, url, **kwargs),
+    )
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    next(w for w in at.text_input if w.label == "팀 계정").set_value("alice")
+    next(w for w in at.text_input if w.label == "비밀번호").set_value("pw")
+    next(b for b in at.button if b.label == "로그인").click().run()
+
+    # 최신 등록된 자료는 mid_with_run → selectbox를 mid_empty로 변경해 즉시 삭제
+    at.selectbox[0].set_value(mid_empty).run()
+    at.button(key="delete_material").click().run()
+    assert not at.exception
+    assert any("연습 자료를 삭제했습니다." in s.value for s in at.success)
+    assert [m["id"] for m in client.get("/materials", headers=alice_hdr).json()] == [mid_with_run]
+
+    # 종료 기록 있는 자료는 취소 후 유지, 삭제 확인 클릭 시 삭제
+    at.button(key="delete_material").click().run()
+    assert any("종료한 연습 기록 1건" in w.value for w in at.warning)
+    at.button(key="cancel_delete_material").click().run()
+    assert len(client.get("/materials", headers=alice_hdr).json()) == 1
+
+    at.button(key="delete_material").click().run()
+    at.button(key="confirm_delete_material").click().run()
+    assert not at.exception
+    assert client.get("/materials", headers=alice_hdr).json() == []
+    assert any("첫 연습에 사용할 공고" in i.value for i in at.info)

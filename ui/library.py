@@ -37,6 +37,8 @@ def library(gateway):
     출처: README.md "팀 계정으로 연습 기록 보관하기".
     """
     st.title("내 연습 자료")
+    if notice := st.session_state.pop("library_notice", None):
+        st.success(notice)
     with st.expander("공고·자기소개서 버전 추가"):
         with st.form("material", clear_on_submit=False):
             title = st.text_input("공고명")
@@ -49,24 +51,59 @@ def library(gateway):
                 created = gateway.request("POST", "/materials", data=dict(title=title, role=role,
                                           description=description, version=version), files=files).json()
                 st.session_state["material_choice"] = created["id"]
+                st.session_state["library_notice"] = "연습 자료를 저장했습니다."
                 st.rerun()
     rows = gateway.request("GET", "/materials").json()
     if not rows:
         st.info("첫 연습에 사용할 공고와 자기소개서 버전을 추가하세요.")
         return
     options = {m["id"]: m for m in rows}
-    mid = st.selectbox("연습 자료", list(options), key="material_choice",
-                       format_func=lambda k: f"{options[k]['title']} · {options[k]['role']} · {options[k]['version']}")
+    if st.session_state.get("material_choice") not in options:
+        st.session_state.pop("material_choice", None)
+    mid = st.selectbox(
+        "연습 자료",
+        list(options),
+        key="material_choice",
+        format_func=lambda k: (
+            f"{options[k]['title']} · {options[k]['role']} · {options[k]['version']}"
+            + (" · PDF" if options[k].get("has_pdf") else "")
+        ),
+    )
     material = options[mid]
     st.text(material["description"])
-    if st.button("이 자료로 면접 시작"):
+    records = gateway.request("GET", f"/materials/{mid}/runs").json()
+    with st.container(horizontal=True):
+        start_clicked = st.button("이 자료로 면접 시작", type="primary")
+        delete_clicked = st.button("선택한 자료 삭제", key="delete_material")
+    if start_clicked:
         gateway.material_id = mid
         settings = SessionInput(material["role"], material["description"])
-        st.session_state["session_id"] = gateway.start_session(settings)
+        with st.spinner("면접 질문을 준비하고 있습니다. PDF가 있으면 최대 1분 정도 걸릴 수 있습니다."):
+            st.session_state["session_id"] = gateway.start_session(settings)
         st.session_state["session_input"] = settings
         st.session_state["stage"] = "interview"
         st.rerun()
-    records = gateway.request("GET", f"/materials/{mid}/runs").json()
+    if delete_clicked:
+        if records:
+            st.session_state["confirm_delete_mid"] = mid
+        else:
+            gateway.request("DELETE", f"/materials/{mid}")
+            st.session_state.pop("material_choice", None)
+            st.session_state.pop("confirm_delete_mid", None)
+            st.session_state["library_notice"] = "연습 자료를 삭제했습니다."
+            st.rerun()
+    if st.session_state.get("confirm_delete_mid") == mid:
+        st.warning(f"이 자료의 종료한 연습 기록 {len(records)}건과 녹음도 함께 삭제됩니다.")
+        with st.container(horizontal=True):
+            if st.button("삭제 확인", key="confirm_delete_material", type="primary"):
+                gateway.request("DELETE", f"/materials/{mid}")
+                st.session_state.pop("material_choice", None)
+                st.session_state.pop("confirm_delete_mid", None)
+                st.session_state["library_notice"] = "연습 자료를 삭제했습니다."
+                st.rerun()
+            if st.button("취소", key="cancel_delete_material"):
+                st.session_state.pop("confirm_delete_mid", None)
+                st.rerun()
     st.subheader("종료한 연습")
     for row in records:
         date = datetime.fromtimestamp(row["finished"], ZoneInfo("Asia/Seoul"))

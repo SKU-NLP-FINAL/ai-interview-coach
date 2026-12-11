@@ -150,6 +150,23 @@ class Archive:
             (self.files / name).unlink(missing_ok=True)
         return True
 
+    def delete_material(self, owner: str, mid: str) -> list[str] | None:
+        """계정 소유의 연습 자료와 연결된 회차·녹음·파일을 DB와 디스크에서 삭제한다."""
+        with self.db() as db:
+            material = db.execute("SELECT pdf FROM materials WHERE id=? AND owner=?", (mid, owner)).fetchone()
+            if not material:
+                return None
+            run_ids = [r[0] for r in db.execute("SELECT id FROM runs WHERE material=? AND owner=?", (mid, owner))]
+            files = [material["pdf"]] if material["pdf"] else []
+            for sid in run_ids:
+                files.extend(r[0] for r in db.execute("SELECT file FROM recordings WHERE run=?", (sid,)))
+                db.execute("DELETE FROM recordings WHERE run=?", (sid,))
+            db.execute("DELETE FROM runs WHERE material=? AND owner=?", (mid, owner))
+            db.execute("DELETE FROM materials WHERE id=? AND owner=?", (mid, owner))
+        for name in files:
+            (self.files / name).unlink(missing_ok=True)
+        return run_ids
+
 
 def token_hash(token):
     """Bearer 토큰 원문을 저장하지 않기 위해 SHA-256 다이제스트로 변환한다. 입력: token / 출력: hex 문자열."""

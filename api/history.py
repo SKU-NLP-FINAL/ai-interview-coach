@@ -137,8 +137,13 @@ def logout(request: Request, user: User):
 def materials(user: User):
     """로그인 계정이 등록한 공고·자기소개서 자료 목록을 최신순으로 조회한다. 입력: 인증 계정 / 출력: 자료 dict 목록."""
     with archive().db() as db:
-        return [dict(row) for row in db.execute(
-            "SELECT id,title,role,description,version FROM materials WHERE owner=? ORDER BY rowid DESC", (user,))]
+        return [
+            {**dict(row), "has_pdf": bool(row["has_pdf"])}
+            for row in db.execute(
+                "SELECT id,title,role,description,version,pdf IS NOT NULL AS has_pdf FROM materials WHERE owner=? ORDER BY rowid DESC",
+                (user,),
+            )
+        ]
 
 
 @router.post("/materials", status_code=201)

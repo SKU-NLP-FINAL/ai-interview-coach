@@ -1,5 +1,6 @@
 """Local, single-worker HTTP API for the v2 interview session."""
 from dataclasses import asdict, dataclass, field
+import logging
 import os
 from openai import APITimeoutError, OpenAIError
 from services import portfolio, portfolio_questions
@@ -112,6 +113,7 @@ def start_session(user: Annotated[str | None, Depends(live_access)], target_role
             gateway = BSessionGateway(evidence, gateway.phrases, api_key=api_key)
             sid = gateway.start_session(inputs, custom)
     except ValueError as exc:
+        logging.getLogger(__name__).warning("세션 시작 거부 · %s", exc)
         raise HTTPException(422, str(exc)) from exc
     if user:
         with archive().db() as db:
@@ -284,6 +286,16 @@ def finish(sid: str, user: User):
             raise HTTPException(409, str(exc)) from exc
         sessions.pop(sid, None)
     return {"id": sid}
+
+
+@app.delete("/materials/{mid}")
+def delete_material(mid: str, user: User):
+    removed_runs = archive().delete_material(user, mid)
+    if removed_runs is None:
+        raise HTTPException(404, "연습 자료를 찾을 수 없습니다.")
+    for sid in removed_runs:
+        sessions.pop(sid, None)
+    return {"deleted": True, "deleted_runs": len(removed_runs)}
 
 
 app.include_router(live)

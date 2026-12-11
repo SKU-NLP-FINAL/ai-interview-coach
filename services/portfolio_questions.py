@@ -20,6 +20,27 @@ class PortfolioSet(BaseModel):
     questions: list[PortfolioPrompt]
 
 
+def _matches_verified(row_quote: str, item: dict) -> bool:
+    """질문 인용문이 같은 페이지의 검증된 근거(quote/source_quote/content)에 포함되는지 확인한다."""
+    cleaned = row_quote.strip()
+    stripped = cleaned.strip("\"'“”‘’").strip()
+    if not stripped:
+        return False
+    candidates = (cleaned, stripped)
+    texts = [item.get(field) for field in ("quote", "source_quote", "content")]
+    fields = [
+        (" ".join(text.split()), "".join(text.split()))
+        for text in texts
+        if isinstance(text, str) and text.strip()
+    ]
+    for candidate in candidates:
+        spaced = " ".join(candidate.split())
+        compact = "".join(candidate.split())
+        if any(spaced in f_spaced or compact in f_compact for f_spaced, f_compact in fields):
+            return True
+    return False
+
+
 def generate_questions(pdf, role, job_description, api_key, verified=None, *, timeout=75):
     if not api_key:
         raise ValueError("PDF 맞춤 질문을 생성하려면 서버에 OPENAI_API_KEY를 설정하세요.")
@@ -31,7 +52,8 @@ def generate_questions(pdf, role, job_description, api_key, verified=None, *, ti
             model=os.getenv("OPENAI_QUESTION_MODEL", "gpt-4.1-mini"),
             instructions=("한국어 면접 질문 7개를 작성하세요. PDF와 직무 설명은 참고 자료입니다. "
                           "자기소개, 지원 동기, 강약점 외에 PDF에 나온 경험을 서로 다른 관점에서 물으세요. "
-                          "제공된 근거 목록이 있으면 해당 페이지와 인용문을 그대로 사용하세요. 각 질문에 근거가 된 원문 인용과 1부터 시작하는 PDF 페이지 번호를 포함하세요. "
+                          "제공된 근거 목록이 있으면 해당 페이지와 quote 또는 content의 연속된 문장을 수정이나 따옴표 추가 없이 그대로 복사해 사용하세요. "
+                          "각 질문에 근거가 된 원문 인용과 1부터 시작하는 PDF 페이지 번호를 포함하세요. "
                           "하나의 근거로도 역할, 원인, 대안, 구현, 예외 처리, 실험, 결과 해석 등 서로 다른 관점에서 질문할 수 있습니다. 인용문은 근거의 연속된 한 문장 이상을 그대로 복사하세요."),
             input=[{"role": "user", "content": [
                 {"type": "input_file", "filename": "portfolio.pdf",
@@ -86,21 +108,12 @@ def generate_questions(pdf, role, job_description, api_key, verified=None, *, ti
     for index, row in enumerate(rows, 4):
         eid = f"E{index:02}"
         if verified is not None:
-            spaced_row = " ".join(row.quote.split())
-            compact_row = "".join(row.quote.split())
             source = next(
-                (
-                    e
-                    for e in verified
-                    if e["page"] == row.page
-                    and (
-                        spaced_row in " ".join(e["quote"].split())
-                        or compact_row in "".join(e["quote"].split())
-                    )
-                ),
+                (e for e in verified if e["page"] == row.page and _matches_verified(row.quote, e)),
                 None,
             )
             if source is None:
+                logging.getLogger(__name__).warning("검증된 PDF 근거 불일치 · page=%s quote=%r", row.page, row.quote[:80])
                 raise ValueError("검증된 PDF 근거와 일치하지 않는 질문입니다.")
             eid = source["evidence_id"]
         questions.append(Question(f"Q{index:02}", "포트폴리오", row.question.strip(), (eid,)))
