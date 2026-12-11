@@ -16,6 +16,7 @@ from streamlit.testing.v1 import AppTest
 from services.speech import FAKE_TRANSCRIPT
 from tests.helpers import make_wav
 from ui.results import COUNTED_ELSEWHERE_NOTE, PREVIOUS_ATTEMPTS_NOTICE
+from ui.sample_gateway import SampleSessionGateway
 
 APP = "../app.py"
 
@@ -77,7 +78,7 @@ def test_text_answer_confirm_once_then_follow_up_and_results():
     at.button(key="iv_finish").click().run()
     assert not at.exception
     assert at.session_state["stage"] == "results"
-    assert at.metric[0].value == "1 / 3"
+    assert at.metric[0].value == "1 / 10"
 
 
 def test_voice_answer_is_transcribed_and_editable():
@@ -265,6 +266,52 @@ def test_sidebar_shows_question_and_follow_up_position_instead_of_session_id():
     assert "현재 Q01 - 완료" in [c.value for c in at.sidebar.caption]
 
 
+SAMPLE_NOTICE = "샘플 질문으로 연습 중입니다."
+"""꼬리질문 카드 아래 샘플 안내 문구(ui.interview.render_interview, sample_notice=True일 때만)."""
+
+
+class _NonSampleGateway(SampleSessionGateway):
+    """샘플이 아닌 질문 출처(PDF·B 연동)를 흉내 내는 테스트용 게이트웨이. 질문 흐름은 샘플과 같고 안내 속성만 끈다."""
+
+    uses_sample_questions = False
+
+
+def _confirm_q01_text(at: AppTest) -> None:
+    """입력: 면접 화면의 AppTest / 출력: 없음(Q01 기본 답변을 텍스트로 확정해 꼬리질문 1을 띄운다)."""
+    at.segmented_control(key="ans_Q01_v0_mode").set_value("text").run()
+    at.text_area(key="ans_Q01_v0_typed").set_value("저는 고객의 말을 먼저 듣습니다.").run()
+    at.button(key="ans_Q01_v0_confirm").click().run()
+    assert not at.exception
+    assert any("꼬리질문 1" in s.value for s in at.subheader)
+
+
+def test_follow_up_shows_sample_notice_in_sample_mode():
+    """PR #8 리뷰 1번: 샘플 게이트웨이(uses_sample_questions=True)면 꼬리질문 카드에 샘플 안내가 보인다.
+
+    대상 함수: app.py → ui.interview.render_interview(sample_notice=True).
+    입력 흐름: 기본 SampleSessionGateway로 Q01 기본 답변 확정. 출력: 화면 캡션에 SAMPLE_NOTICE 포함.
+    """
+    at = _start_interview()
+    _confirm_q01_text(at)
+    assert SAMPLE_NOTICE in [c.value for c in at.caption]
+
+
+def test_follow_up_hides_sample_notice_for_non_sample_gateway():
+    """PR #8 리뷰 1번: PDF·B 연동처럼 샘플이 아닌 게이트웨이면 꼬리질문 카드에 샘플 안내가 없다.
+
+    대상 함수: app.py → getattr(gateway, "uses_sample_questions", False) → render_interview(sample_notice=False).
+    입력 흐름: 앱 시작 전 session_state["gateway"]를 _NonSampleGateway로 바꾸고 Q01 기본 답변 확정.
+    출력: 화면 캡션에 SAMPLE_NOTICE 없음.
+    """
+    at = AppTest.from_file(APP, default_timeout=15)
+    at.session_state["gateway"] = _NonSampleGateway()
+    at.run()
+    at.text_input(key="intake_role").set_value("IT 기술영업")
+    _submit_button(at).click().run()
+    _confirm_q01_text(at)
+    assert SAMPLE_NOTICE not in [c.value for c in at.caption]
+
+
 UUID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-")
 """D가 발급하는 uuid4 ID의 앞부분. 화면 어디에도 이 형식이 보이면 안 된다(동욱님 요청, 2026-12-08)."""
 
@@ -416,7 +463,7 @@ def test_results_keep_counted_previous_attempt_visible_after_unfinished_retry():
 
     at.button(key="iv_finish").click().run()
     assert not at.exception
-    assert at.metric[0].value == "1 / 3"
+    assert at.metric[0].value == "1 / 10"
     # 재리뷰 1번·3차 리뷰 3번: 본문 카드가 별도 줄로 집계된 이전 시도를 가리킨다
     # (창 펼침은 test_results.py::test_previous_window_passes_expanded_to_expander에서 검사)
     card = at.get_by_key(f"res_card_{retry}")

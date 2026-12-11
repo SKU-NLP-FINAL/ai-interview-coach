@@ -88,9 +88,22 @@ class SessionTests(unittest.TestCase):
             self.session.submit_answer(base, input_mode="voice", raw_transcript="답변",
                                        confirmed_text="답변", duration_seconds="1")
 
-    def test_three_unique_completed_questions(self):
-        for question_id in ("Q01", "Q02", "Q03"):
+    def test_ten_unique_completed_questions(self):
+        for question_id in (f"Q{i:02}" for i in range(1, 11)):
             base = self.session.start_attempt(question_id)
             self.submit(base)
             self.finish(base)
-        self.assertEqual(self.session.get_result()["completed_questions"], 3)
+        self.assertEqual(self.session.get_result()["completed_questions"], 10)
+        self.assertEqual(len(self.session.records()["answers"]), 30)
+
+    def test_compare_latest_two_completed_attempts_with_mixed_input(self):
+        slots = []
+        for mode in ("text", "voice", "text"):
+            slot = self.session.start_attempt("Q02")
+            slots.append(slot)
+            self.submit(slot, mode)
+            self.finish(slot)
+        self.session.start_attempt("Q02")
+        self.assertEqual(self.session.get_result()["retry_comparisons"], [
+            dict(question_id="Q02", previous_answer_id=slots[1].answer_id,
+                 current_answer_id=slots[2].answer_id, voice_metrics=None)])

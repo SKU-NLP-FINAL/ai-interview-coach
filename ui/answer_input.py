@@ -18,10 +18,11 @@ import hashlib
 from collections.abc import MutableMapping
 
 import streamlit as st
+from requests import HTTPError, RequestException
 
 from services.speech import Transcriber, TranscriptionError
 from ui.models import ConfirmedAnswer, InputMode, Question, make_confirmed_answer
-from ui.ports import AnswerRecorder
+from ui.ports import AnswerRecorder, AudioUploader
 
 MODE_LABELS: dict[InputMode, str] = {
     "voice": ":material/mic: 음성으로 답하기",
@@ -63,6 +64,7 @@ def _on_confirm(
     question: Question,
     recorder: AnswerRecorder,
     clip_store: MutableMapping[str, bytes],
+    uploader: AudioUploader | None = None,
 ) -> None:
     """[콜백] 확정: 확정 답변을 만들어 D에 한 번만 제출한다.
 
@@ -71,6 +73,7 @@ def _on_confirm(
         question: 답한 질문
         recorder: AnswerRecorder(issue_ids, submit_answer) 구현
         clip_store: clip_id → 녹음 바이트 저장소(결과 화면 재생용, st.session_state 안의 dict)
+        uploader: 선택적 AudioUploader(로그인 보관 모드에서 WAV 업로드)
     출력: 없음. 성공 시 st.session_state[f"{k}_answer"]에 ConfirmedAnswer 저장.
     중복 방지: 이미 확정한 시도면 바로 반환하고, ID는 시도마다 한 번만 발급해 재사용한다.
     """
@@ -79,6 +82,9 @@ def _on_confirm(
         return
     mode = _selected_mode(k)
     if mode == "voice":
+        if f"{k}_audio_bytes" not in state:
+            state[f"{k}_missing_audio"] = True
+            return
         raw = state.get(f"{k}_raw", "")
         confirmed = state.get(f"{k}_edit", "")
         seconds = state.get(f"{k}_seconds", 0.0)
@@ -105,7 +111,18 @@ def _on_confirm(
     )
     recorder.submit_answer(answer)  # 같은 answer_id 재제출은 D가 무시한다
     if clip_id is not None and f"{k}_audio_bytes" in state:
-        clip_store[clip_id] = state[f"{k}_audio_bytes"]
+        data = state[f"{k}_audio_bytes"]
+        if uploader is not None:
+            try:
+                uploader.upload_audio(ids.answer_id, data)
+            except HTTPError as exc:
+                status = exc.response.status_code if exc.response is not None else None
+                state[f"{k}_pending_upload"] = (answer, data, status)
+                return
+            except RequestException:
+                state[f"{k}_pending_upload"] = (answer, data, None)
+                return
+        clip_store[clip_id] = data
     state[f"{k}_answer"] = answer
 
 
@@ -140,6 +157,7 @@ def render_answer_input(
     clip_store: MutableMapping[str, bytes],
     *,
     key_prefix: str,
+    uploader: AudioUploader | None = None,
 ) -> ConfirmedAnswer | None:
     """질문 하나에 대한 답변 입력 UI를 그린다.
 
@@ -149,12 +167,46 @@ def render_answer_input(
         transcriber: Transcriber 구현(services.speech)
         clip_store: clip_id → 녹음 바이트 저장소
         key_prefix: 화면 안에서 유일한 키 접두어(예: "ans_Q01")
+        uploader: 선택적 AudioUploader 구현(보관 모드에서 녹음 업로드)
     출력: 현재 시도에서 확정한 ConfirmedAnswer, 아직 확정 전이면 None
     """
     k = _attempt_key(key_prefix)
     state = st.session_state
     answer: ConfirmedAnswer | None = state.get(f"{k}_answer")
 
+    pending = state.get(f"{k}_pending_upload")
+    if pending:
+        saved, data, err_status = pending
+        if err_status == 409:
+            st.error("이미 종료된 회차이거나 다른 녹음이 저장되어 업로드할 수 없습니다.")
+            return None
+        if err_status == 404:
+            st.error("서버에서 회차 또는 음성 답변 정보를 찾을 수 없습니다.")
+            return None
+        st.warning("답변은 저장됐지만 녹음 전송을 확인하지 못했습니다.")
+        if st.button("녹음 다시 전송", key=f"{k}_retry_upload"):
+            try:
+                if uploader is None:
+                    raise RequestException("녹음 업로더가 설정되지 않았습니다.")
+                uploader.upload_audio(saved.answer_id, data)
+            except HTTPError as exc:
+                next_status = exc.response.status_code if exc.response is not None else None
+                state[f"{k}_pending_upload"] = (saved, data, next_status)
+                st.rerun()
+            except RequestException:
+                st.error("녹음 전송에 실패했습니다. 연결을 확인하세요.")
+            else:
+                clip_store[saved.clip_id] = data
+                state[f"{k}_answer"] = saved
+                del state[f"{k}_pending_upload"]
+                st.rerun()
+        return None
+    ids = state.get(f"{k}_ids")
+    if ids and ids.practice_goal:
+        goal = ids.practice_goal
+        st.info(f"이번 연습 목표 · {goal['goal_text']}")
+        for criterion in goal["criteria"]:
+            st.write("• " + criterion["text"])
     if answer is not None:
         st.success(answer.confirmed_text, title="답변을 확정했습니다", icon=":material/check_circle:")
         if question.follow_up_of is None:
@@ -224,6 +276,8 @@ def render_answer_input(
     else:
         st.text_area("답변 입력", key=f"{k}_typed", placeholder="답변을 입력하세요.", persist_state="page")
 
+    if state.pop(f"{k}_missing_audio", False):
+        st.warning("녹음 데이터를 찾지 못했습니다. 다시 녹음하거나 텍스트로 입력해 주세요.")
     if state.pop(f"{k}_empty", False):
         st.warning("확정할 답변 내용이 비어 있습니다.")
     st.button(
@@ -232,6 +286,6 @@ def render_answer_input(
         type="primary",
         icon=":material/check:",
         on_click=_on_confirm,
-        args=(k, question, recorder, clip_store),
+        args=(k, question, recorder, clip_store, uploader),
     )
     return None

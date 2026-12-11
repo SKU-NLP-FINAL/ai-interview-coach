@@ -5,7 +5,7 @@ from math import isfinite
 from uuid import uuid4
 
 
-BASE_QUESTION_IDS = ("Q01", "Q02", "Q03")
+BASE_QUESTION_IDS = tuple(f"Q{i:02}" for i in range(1, 11))
 
 
 @dataclass(frozen=True)
@@ -13,6 +13,21 @@ class AnswerSlot:
     attempt_id: str
     question_id: str
     answer_id: str
+
+
+def compare_base_answers(previous, current, phrases):
+    metrics = None
+    if previous["input_mode"] == current["input_mode"] == "voice":
+        changes = []
+        for phrase in phrases:
+            before = previous["raw_transcript"].count(phrase)
+            after = current["raw_transcript"].count(phrase)
+            if max(before, after) >= 2:
+                changes.append(dict(phrase=phrase, previous_count=before, current_count=after))
+        metrics = dict(previous_seconds=previous["duration_seconds"],
+                       current_seconds=current["duration_seconds"], phrases=changes)
+    return dict(question_id=current["question_id"], previous_answer_id=previous["answer_id"],
+                current_answer_id=current["answer_id"], voice_metrics=metrics)
 
 
 class InterviewSession:
@@ -39,7 +54,7 @@ class InterviewSession:
             if question_id == base_id:
                 state.update(status="paused", end_reason="another_attempt_started")
 
-    def start_attempt(self, question_id):
+    def start_attempt(self, question_id, practice_goal=None):
         if question_id not in BASE_QUESTION_IDS:
             raise ValueError("기본 문항 ID를 확인하세요.")
         self._pause_other_attempts(question_id)
@@ -48,6 +63,8 @@ class InterviewSession:
         self._attempts[tid] = dict(attempt_id=tid, base_answer_id=slot.answer_id,
                                    status="active", followups_answered=0,
                                    end_reason=None, pending_question_id=None)
+        if practice_goal:
+            self._attempts[tid]["practice_goal"] = deepcopy(practice_goal)
         self._slots[tid] = slot
         return slot
 
@@ -148,23 +165,36 @@ class InterviewSession:
     def get_result(self, phrases=(), retry_question_id=None):
         if retry_question_id is not None and retry_question_id not in BASE_QUESTION_IDS:
             raise ValueError("재연습 추천은 기본 문항을 지정하세요.")
+        candidates = tuple(dict.fromkeys(p for p in phrases if p))
         selected = {}
+        previous = {}
         for state in self._attempts.values():
             if state["status"] == "completed":
                 answer = self._answers[state["base_answer_id"]]
-                selected[answer["question_id"]] = answer
+                qid = answer["question_id"]
+                if qid in selected:
+                    previous[qid] = selected[qid]
+                selected[qid] = answer
         selected_attempts = {a["attempt_id"] for a in selected.values()}
         voice_answers = [a for a in self._answers.values()
                          if a["attempt_id"] in selected_attempts and a["input_mode"] == "voice"]
         repeated = []
-        for phrase in dict.fromkeys(phrases):
-            if not phrase:
-                continue
+        for phrase in candidates:
             counts = {a["question_id"]: a["raw_transcript"].count(phrase) for a in voice_answers
                       if phrase in a["raw_transcript"]}
             occurrences = sum(counts.values())
             if occurrences >= 2:
                 repeated.append(dict(phrase=phrase, occurrences=occurrences, question_ids=list(counts)))
+        comparisons = []
+        for qid in BASE_QUESTION_IDS:
+            if qid in previous:
+                current = selected[qid]
+                pair = compare_base_answers(previous[qid], current, candidates)
+                goal = self._attempts[current["attempt_id"]].get("practice_goal")
+                if goal and goal["source_answer_id"] == pair["previous_answer_id"]:
+                    pair["practice_goal"] = deepcopy(goal)
+                comparisons.append(pair)
         return dict(selected_answer_ids=[a["answer_id"] for a in selected.values()],
                     completed_questions=len(selected), total_questions=len(BASE_QUESTION_IDS),
-                    repeated_phrases=repeated, retry_question_id=retry_question_id)
+                    repeated_phrases=repeated, retry_question_id=retry_question_id,
+                    retry_comparisons=comparisons)

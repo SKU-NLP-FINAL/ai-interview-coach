@@ -3,7 +3,7 @@
 출처:
 - 개발계획서 1쪽 "2 질문 준비"(1번은 1분 자기소개), "3 영상 답변"
 - 분담표 C "고정 질문으로 기본·꼬리 답변을 각각 녹음하고 수정·확정한다."
-- 공통 JSON v2의 기본 3문항과 중간 종료
+- 공통 JSON v2의 기본 10문항과 중간 종료
 """
 
 from __future__ import annotations
@@ -11,11 +11,12 @@ from __future__ import annotations
 from collections.abc import Callable, MutableMapping
 
 import streamlit as st
+from requests import RequestException
 
 from services.speech import Transcriber
 from ui.answer_input import render_answer_input
 from ui.models import ConfirmedAnswer, Question
-from ui.ports import AnswerRecorder, QuestionProvider, SessionGateway
+from ui.ports import AnswerRecorder, AudioUploader, CoachingProvider, QuestionProvider, ResultProvider
 from ui.self_intro import SELF_INTRO_SECONDS, self_intro_question, time_status
 
 INDEX_KEY = "iv_index"
@@ -81,21 +82,32 @@ def _render_intro_check(answer: ConfirmedAnswer) -> None:
 
 
 def render_interview(
-    provider: SessionGateway,
+    provider: QuestionProvider,
     recorder: AnswerRecorder,
     transcriber: Transcriber,
     clip_store: MutableMapping[str, bytes],
     *,
     on_finish: Callable[[], None],
+    coaching: CoachingProvider,
+    results: ResultProvider,
+    uploader: AudioUploader | None = None,
+    sample_notice: bool = False,
 ) -> str | None:
     """면접 진행 화면을 그린다.
 
     입력:
-        provider: QuestionProvider(list_questions, next_follow_up)
+        provider: QuestionProvider(list_questions, next_follow_up, choose_follow_up, completion_reason)
         recorder: AnswerRecorder(issue_ids, submit_answer)
         transcriber: Transcriber
         clip_store: clip_id → 녹음 바이트 저장소
         on_finish: "면접 종료"를 누르면 부를 콜백(app.py가 결과 화면으로 전환)
+        coaching: CoachingProvider(prepare_coaching, get_feedback)
+        results: ResultProvider(get_result 등)
+        uploader: 선택적 AudioUploader(보관 모드에서 녹음 업로드)
+        sample_notice: True면 꼬리질문 카드 아래 "샘플 질문으로 연습 중입니다." 안내를 보여 준다.
+            출처: PR #8 리뷰 1번(2026-12-10) — PDF·B 연동 모드에서는 숨긴다.
+            app.py가 게이트웨이의 uses_sample_questions(예: ui.sample_gateway.SampleSessionGateway)로 정한다.
+            기본값 False: 질문 출처를 모르는 구현에서 "샘플"이라고 잘못 안내하지 않는다.
     출력: 현재 위치 라벨(position_label 결과, 예: "Q01 - 꼬리질문 1") — app.py가 사이드바에 표시.
           질문이 없으면 None
     """
@@ -118,7 +130,7 @@ def render_interview(
             st.subheader(f"{question.question_id} · {question.topic}")
             st.markdown(question.text)
         base = render_answer_input(
-            question, recorder, transcriber, clip_store, key_prefix=f"ans_{question.question_id}"
+            question, recorder, transcriber, clip_store, key_prefix=f"ans_{question.question_id}", uploader=uploader
         )
         if is_intro and base is not None:
             _render_intro_check(base)
@@ -141,7 +153,8 @@ def render_interview(
         with st.container(border=True):
             st.subheader(f"꼬리질문 {depth} · {question.question_id}")
             st.markdown(follow_up.text)
-            st.caption("샘플 질문으로 연습 중입니다.")
+            if sample_notice:
+                st.caption("샘플 질문으로 연습 중입니다.")
             if st.session_state.get(paused_key):
                 position = position_label(question.question_id, depth, paused=True)
                 if st.button("이어 답하기", key=f"resume_{parent_id}"):
@@ -150,7 +163,7 @@ def render_interview(
                     st.rerun()
                 break
             parent = render_answer_input(follow_up, recorder, transcriber, clip_store,
-                                         key_prefix=f"ans_{parent_id}_fu")
+                                         key_prefix=f"ans_{parent_id}_fu", uploader=uploader)
             if parent is None and st.button("건너뛰기", key=f"skip_{parent_id}"):
                 provider.choose_follow_up(parent_id, "skip")
                 st.session_state[paused_key] = True
@@ -160,7 +173,33 @@ def render_interview(
         if parent is not None:  # 꼬리질문 두 개까지 확정 → 완료(data-contract "완료와 보류")
             position = position_label(question.question_id, 2, completed=True)
 
-    result = provider.get_result()
+    result = results.get_result()
+    if base and base.answer_id in result.selected_answer_ids:
+        source = base.answer_id
+        prepared_key = f"coaching_{source}"
+        if prepared_key not in st.session_state and st.button("답변 피드백 받기", key=f"prepare_{source}"):
+            try:
+                st.session_state[prepared_key] = coaching.prepare_coaching(source)
+            except (ValueError, RequestException) as exc:
+                st.warning(f"코칭을 준비하지 못했습니다. 일반 다시 답하기를 이용할 수 있습니다. {exc}")
+        if prepared_key in st.session_state:
+            if st.session_state[prepared_key]:
+                feedback = next(f for f in coaching.get_feedback() if f.answer_id == source)
+                st.text(feedback.quote)
+                st.write(feedback.strength, feedback.improvement)
+                if st.button("이 피드백으로 다시 연습", key=f"practice_{source}"):
+                    try:
+                        ids = recorder.issue_ids(question.question_id, source)
+                    except (ValueError, RequestException) as exc:
+                        st.warning(f"재연습을 시작하지 못했습니다. {exc}")
+                    else:
+                        prefix = f"ans_{question.question_id}"
+                        version = st.session_state.get(f"{prefix}_ver", 0) + 1
+                        st.session_state[f"{prefix}_ver"] = version
+                        st.session_state[f"{prefix}_v{version}_ids"] = ids
+                        st.rerun()
+            else:
+                st.caption("구체적인 목표를 정할 근거가 부족합니다. 다시 답하기로 연습하세요.")
     progress.progress(result.completed_questions / total, text=f"완료 {result.completed_questions} / {total}")
 
     with st.container(horizontal=True):

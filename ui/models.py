@@ -11,7 +11,7 @@ D(정현님)의 core/schemas.py가 생기면 이 모듈을 그 스키마로 교�
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, NotRequired, TypedDict
 
 InputMode = Literal["voice", "text"]
 
@@ -70,6 +70,7 @@ class IssuedIds:
 
     attempt_id: str
     answer_id: str
+    practice_goal: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,27 @@ class RepeatedPhrase:
     question_ids: tuple[str, ...]
 
 
+class PhraseChange(TypedDict):
+    phrase: str
+    previous_count: int
+    current_count: int
+
+
+class VoiceMetrics(TypedDict):
+    previous_seconds: int
+    current_seconds: int
+    phrases: list[PhraseChange]
+
+
+class RetryComparison(TypedDict):
+    question_id: str
+    previous_answer_id: str
+    current_answer_id: str
+    voice_metrics: VoiceMetrics | None
+    practice_goal: NotRequired[dict]
+    evaluation: NotRequired[dict]
+
+
 @dataclass(frozen=True)
 class SessionResult:
     """회차 집계 결과 (D → C).
@@ -157,6 +179,7 @@ class SessionResult:
     total_questions: int
     repeated_phrases: tuple[RepeatedPhrase, ...] = field(default_factory=tuple)
     retry_question_id: str | None = None
+    retry_comparisons: tuple[RetryComparison, ...] = ()
 
 
 def make_confirmed_answer(
