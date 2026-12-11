@@ -6,6 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import streamlit as st
+import requests
 
 from ui.http_gateway import COACHING_HTTP_TIMEOUT, HistoryResultProvider
 from ui.models import ConfirmedAnswer, Feedback, SessionInput
@@ -95,6 +96,19 @@ def review(gateway, history_id):
     path = "/history/" + history_id
     item = gateway.request("GET", path).json()
     st.title("면접 기록")
+    with st.expander("기록 다운로드"):
+        kind = st.radio("파일 형식", ["PDF", "MP4"], horizontal=True)
+        st.caption("PDF에는 답변과 피드백이, MP4에는 같은 기록과 저장한 답변 음성이 들어갑니다.")
+        if st.button("파일 준비", key=f"export_{history_id}"):
+            try:
+                with st.spinner("기록을 파일로 만드는 중입니다."):
+                    response = gateway.request("GET", f"{path}/export/{kind.lower()}", timeout=600)
+                st.download_button(f"{kind} 다운로드", response.content,
+                                   file_name=f"interview-{history_id}.{kind.lower()}",
+                                   mime="application/pdf" if kind == "PDF" else "video/mp4",
+                                   on_click="ignore")
+            except requests.RequestException:
+                st.error("파일을 준비하지 못했습니다. 다시 시도해 주세요.")
     total = item.get("total_questions") or 10
     st.metric("완료한 기본 문항", f"{item['completed_questions']} / {total}")
     questions = {q["question_id"]: q for q in item["questions"]}

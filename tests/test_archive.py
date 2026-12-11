@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from types import SimpleNamespace
 
+import pymupdf
 import pytest
 import requests
 from fastapi.testclient import TestClient
@@ -104,6 +105,20 @@ def test_archive_workflow(accounts, monkeypatch):
     item = client.get(archive_path, headers=alice).json()
     assert item["completed_questions"] == 1 and item["feedback"][-1]["answer_id"] == follow
     assert len(item["attempts"]) == 2 and item["retry_comparisons"][0]["evaluation"]["change"] == "개선"
+
+    for kind in ("pdf", "mp4"):
+        url = f"{archive_path}/export/{kind}"
+        assert client.get(url).status_code == 401
+        assert client.get(url, headers=bob).status_code == 404
+        response = client.get(url, headers=alice)
+        assert response.status_code == 200
+        if kind == "pdf":
+            with pymupdf.open(stream=response.content, filetype="pdf") as report:
+                text = "".join(page.get_text() for page in report).replace(" ", "")
+                assert "설문대상을밝혀주세요" in text and "개선" in text
+        else:
+            assert response.content[4:8] == b"ftyp"
+            assert b"avc1" in response.content and b"mp4a" in response.content
 
 
 def test_archive_screen(accounts, monkeypatch):

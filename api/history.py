@@ -6,11 +6,15 @@ import json
 import os
 from dataclasses import asdict
 from threading import Event, Lock
-from typing import Annotated
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Annotated, Literal
+from starlette.background import BackgroundTask
+from services.history_export import pdf_report, mp4_report
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from core.archive import archive, token_hash
@@ -322,3 +326,24 @@ def evaluate_history(sid: str, aid: str, user: User):
     finally:
         with pending_lock:
             eval_pending.discard(key)
+
+
+@router.get("/history/{sid}/export/{kind}")
+def export_history(sid: str, kind: Literal["pdf", "mp4"], user: User):
+    item = snapshot(user, sid)
+    filename = f"interview-{sid}.{kind}"
+    headers = {"Cache-Control": "private, no-store"}
+    if kind == "pdf":
+        headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return Response(pdf_report(item), media_type="application/pdf", headers=headers)
+    store = archive()
+    with store.db() as db:
+        rows = db.execute("SELECT answer,file FROM recordings WHERE run=?", (sid,)).fetchall()
+    folder = TemporaryDirectory()
+    try:
+        path = mp4_report(item, {r["answer"]: store.files / r["file"] for r in rows}, Path(folder.name))
+        return FileResponse(path, filename=filename, media_type="video/mp4", headers=headers,
+                            background=BackgroundTask(folder.cleanup))
+    except Exception:
+        folder.cleanup()
+        raise

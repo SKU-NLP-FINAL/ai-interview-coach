@@ -29,6 +29,10 @@ uv run --locked streamlit run app.py --server.address 127.0.0.1 --server.port 85
 
 자동 검증은 `uv run --locked python scripts/check_sample.py`와 `uv run --locked python -m pytest -q`로 실행한다. 테스트는 합성 WAV와 대체 모델 응답을 사용한다.
 
+## 종료한 면접 파일 받기
+
+로그인 → 내 연습 자료 → 종료한 연습 → **기록 다운로드**에서 PDF 또는 MP4를 선택한다. **파일 준비** 후 다운로드 버튼을 누른다. 질문별 확정 답변과 저장된 피드백, 이전·최근 시도, 평가를 받은 재연습 목표가 포함된다. MP4는 각 답변의 복습 화면을 보여주면서 해당 답변의 원본 녹음을 재생한다. 텍스트 답변 구간은 무음이다. 내보내기는 저장한 데이터를 읽으므로 모델 호출이 필요하지 않다.
+
 ## 팀 협업 기록
 
 ## 역할과 모듈 경계
