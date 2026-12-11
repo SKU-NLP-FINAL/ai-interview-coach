@@ -5,6 +5,8 @@
 B의 질문 생성·답변 코칭·평가 기능을 D의 InterviewSession에 연결한다.
 """
 
+from dataclasses import dataclass
+
 from core.session import InterviewSession, BASE_QUESTION_IDS
 from ui.models import (
     Question,
@@ -20,6 +22,11 @@ from services.coach import (
     generate_follow_up,
     to_feedback,
 )
+
+
+@dataclass(frozen=True)
+class _BSessionResult(SessionResult):
+    retry_comparisons: tuple[object, ...] = ()
 
 
 class BSessionGateway:
@@ -48,25 +55,17 @@ class BSessionGateway:
     # 세션 시작
     # --------------------------------------------------
 
-    def start_session(self, session_input):
+    def start_session(self, session_input, custom_questions=()):
         """새 면접 세션을 시작한다."""
 
-        self.target_role = session_input.target_role
-        self.job_description = session_input.job_description
-
-        self.session = InterviewSession(
-            target_role=self.target_role,
-            job_description=self.job_description,
-        )
-
         generated = generate_questions(
-            job=self.target_role,
+            job=session_input.target_role,
             evidence=self.evidence,
-            job_posting=self.job_description or "",
+            job_posting=session_input.job_description or "",
         )
 
-        self.questions = []
-        self.question_data = {}
+        questions = []
+        question_data = {}
 
         for item in generated:
             question = Question(
@@ -77,8 +76,34 @@ class BSessionGateway:
                 follow_up_of=None,
             )
 
-            self.questions.append(question)
-            self.question_data[item["question_id"]] = item
+            questions.append(question)
+            question_data[item["question_id"]] = item
+
+        custom_ids = set()
+        for item in custom_questions:
+            question = self._adapt_custom_question(item)
+            if question.question_id in custom_ids:
+                raise ValueError(
+                    f"맞춤 질문 ID가 중복되었습니다: {question.question_id}"
+                )
+            custom_ids.add(question.question_id)
+            questions.append(question)
+            question_data[question.question_id] = {
+                "question_id": question.question_id,
+                "topic": question.topic,
+                "text": question.text,
+                "question": question.text,
+                "evidence_ids": list(question.evidence_ids),
+            }
+
+        self.target_role = session_input.target_role
+        self.job_description = session_input.job_description
+        self.session = InterviewSession(
+            target_role=self.target_role,
+            job_description=self.job_description,
+        )
+        self.questions = questions
+        self.question_data = question_data
 
         self.slots = {}
         self.confirmed_answers = {}
@@ -89,12 +114,51 @@ class BSessionGateway:
 
         return self.session.session_id
 
+    @staticmethod
+    def _adapt_custom_question(item):
+        """Map D's contract question dictionaries or shared Question objects."""
+        if isinstance(item, Question):
+            question_id = item.question_id
+            topic = item.topic
+            text = item.text
+            evidence_ids = item.evidence_ids
+        elif isinstance(item, dict):
+            question_id = item.get("question_id")
+            topic = item.get("topic")
+            text = item.get("text")
+            evidence_ids = item.get("evidence_ids", ())
+        else:
+            raise TypeError("맞춤 질문은 Question 또는 계약 형식 dict여야 합니다.")
+
+        if (
+            not isinstance(question_id, str)
+            or question_id not in {f"Q{number:02d}" for number in range(4, 11)}
+        ):
+            raise ValueError("맞춤 질문 ID는 Q04~Q10이어야 합니다.")
+        if not isinstance(topic, str) or not topic.strip():
+            raise ValueError(f"{question_id}의 topic이 올바르지 않습니다.")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"{question_id}의 text가 올바르지 않습니다.")
+        if (
+            not isinstance(evidence_ids, (list, tuple))
+            or any(not isinstance(evidence_id, str) for evidence_id in evidence_ids)
+        ):
+            raise ValueError(f"{question_id}의 evidence_ids가 올바르지 않습니다.")
+
+        return Question(
+            question_id=question_id,
+            topic=topic,
+            text=text,
+            evidence_ids=tuple(evidence_ids),
+            follow_up_of=None,
+        )
+
     # --------------------------------------------------
     # 질문 제공
     # --------------------------------------------------
 
     def list_questions(self):
-        """Q01~Q03 기본 질문을 반환한다."""
+        """등록된 기본 질문과 맞춤 질문을 반환한다."""
         return list(self.questions)
 
     def issue_ids(self, question_id):
@@ -108,6 +172,12 @@ class BSessionGateway:
 
         elif question_id in self.follow_up_slots:
             slot = self.follow_up_slots[question_id]
+
+        elif any(question.question_id == question_id for question in self.questions):
+            raise ValueError(
+                "Q04~Q10은 등록됐지만 현재 InterviewSession은 Q01~Q03만 "
+                "답변 시도로 지원합니다."
+            )
 
         else:
             raise ValueError("존재하지 않는 질문 ID입니다.")
@@ -306,6 +376,18 @@ class BSessionGateway:
         if attempt is None:
             return None
 
+        assessment = next(
+            (
+                item for item in records["assessments"]
+                if item.get("answer_id") == answer_id
+                and isinstance(item.get("reason"), str)
+                and item["reason"].strip()
+            ),
+            None,
+        )
+        if assessment is not None:
+            return assessment["reason"]
+
         if attempt["end_reason"] == "sufficient":
             return "답변 내용이 충분하여 면접 문항을 완료했습니다."
 
@@ -338,12 +420,13 @@ class BSessionGateway:
             for item in result["repeated_phrases"]
         )
 
-        return SessionResult(
+        return _BSessionResult(
             selected_answer_ids=tuple(result["selected_answer_ids"]),
             completed_questions=result["completed_questions"],
             total_questions=result["total_questions"],
             repeated_phrases=repeated_phrases,
             retry_question_id=result["retry_question_id"],
+            retry_comparisons=tuple(result.get("retry_comparisons", ())),
         )
 
     # --------------------------------------------------
