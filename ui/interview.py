@@ -12,10 +12,10 @@ from pathlib import Path
 from collections.abc import Callable, MutableMapping
 
 import streamlit as st
-from requests import RequestException
+from requests import HTTPError, RequestException
 
 from services.speech import Transcriber
-from ui.answer_input import render_answer_input
+from ui.answer_input import error_detail, render_answer_input
 from ui.models import ConfirmedAnswer, Question
 from ui.ports import AnswerRecorder, AudioUploader, CoachingProvider, QuestionProvider, ResultProvider
 from ui.self_intro import SELF_INTRO_SECONDS, self_intro_question, time_status
@@ -52,6 +52,15 @@ def _follow_up_for(answer_id: str, provider: QuestionProvider) -> Question | Non
     if cache_key not in st.session_state:
         st.session_state[cache_key] = provider.next_follow_up(answer_id)
     return st.session_state[cache_key]
+
+
+def _handle_auth_expired(exc: Exception, *objects: object) -> None:
+    """로그인 토큰이 만료(401)되면 세션을 비우고 다시 로그인하도록 재실행한다."""
+    if isinstance(exc, HTTPError) and exc.response is not None and exc.response.status_code == 401 and any(
+        getattr(obj, "token", None) for obj in objects
+    ):
+        st.session_state.clear()
+        st.rerun()
 
 
 def _render_intro_header(question: Question) -> None:
@@ -149,9 +158,19 @@ def render_interview(
     for depth in range(1, 3):
         if parent is None:
             break
-        follow_up = _follow_up_for(parent.answer_id, provider)
+        try:
+            follow_up = _follow_up_for(parent.answer_id, provider)
+        except (ValueError, TimeoutError, RequestException) as exc:
+            _handle_auth_expired(exc, provider, recorder)
+            st.error(f"꼬리질문을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요. ({error_detail(exc)})")
+            st.button("꼬리질문 다시 불러오기", key=f"retry_fu_{parent.answer_id}")
+            break
         if follow_up is None:
-            reason = provider.completion_reason(parent.answer_id)
+            try:
+                reason = provider.completion_reason(parent.answer_id)
+            except (ValueError, RequestException) as exc:
+                _handle_auth_expired(exc, provider, recorder)
+                reason = None
             if reason:
                 st.success(f"문항 완료 · {reason}")
             position = position_label(question.question_id, depth - 1, completed=True)
@@ -167,49 +186,78 @@ def render_interview(
             if st.session_state.get(paused_key):
                 position = position_label(question.question_id, depth, paused=True)
                 if st.button("이어 답하기", key=f"resume_{parent_id}"):
-                    provider.choose_follow_up(parent_id, "continue")
-                    st.session_state[paused_key] = False
-                    st.rerun()
+                    try:
+                        provider.choose_follow_up(parent_id, "continue")
+                    except (ValueError, RequestException) as exc:
+                        _handle_auth_expired(exc, provider, recorder)
+                        st.error(f"꼬리질문을 이어서 진행하지 못했습니다. ({error_detail(exc)})")
+                    else:
+                        st.session_state[paused_key] = False
+                        st.rerun()
                 break
             parent = render_answer_input(follow_up, recorder, transcriber, clip_store,
                                          key_prefix=f"ans_{parent_id}_fu", uploader=uploader)
             if parent is None and st.button("건너뛰기", key=f"skip_{parent_id}"):
-                provider.choose_follow_up(parent_id, "skip")
-                st.session_state[paused_key] = True
-                _move(1, total)
-                st.rerun()
+                try:
+                    provider.choose_follow_up(parent_id, "skip")
+                except (ValueError, RequestException) as exc:
+                    _handle_auth_expired(exc, provider, recorder)
+                    st.error(f"꼬리질문을 건너뛰지 못했습니다. ({error_detail(exc)})")
+                else:
+                    st.session_state[paused_key] = True
+                    _move(1, total)
+                    st.rerun()
     else:
         if parent is not None:  # 꼬리질문 두 개까지 확정 → 완료(data-contract "완료와 보류")
             position = position_label(question.question_id, 2, completed=True)
 
-    result = results.get_result()
-    if base and base.answer_id in result.selected_answer_ids:
-        source = base.answer_id
-        prepared_key = f"coaching_{source}"
-        if prepared_key not in st.session_state and st.button("답변 피드백 받기", key=f"prepare_{source}"):
-            try:
-                st.session_state[prepared_key] = coaching.prepare_coaching(source)
-            except (ValueError, RequestException) as exc:
-                st.warning(f"코칭을 준비하지 못했습니다. 일반 다시 답하기를 이용할 수 있습니다. {exc}")
-        if prepared_key in st.session_state:
-            if st.session_state[prepared_key]:
-                feedback = next(f for f in coaching.get_feedback() if f.answer_id == source)
-                st.text(feedback.quote)
-                st.write(feedback.strength, feedback.improvement)
-                if st.button("이 피드백으로 다시 연습", key=f"practice_{source}"):
-                    try:
-                        ids = recorder.issue_ids(question.question_id, source)
-                    except (ValueError, RequestException) as exc:
-                        st.warning(f"재연습을 시작하지 못했습니다. {exc}")
-                    else:
-                        prefix = f"ans_{question.question_id}"
-                        version = st.session_state.get(f"{prefix}_ver", 0) + 1
-                        st.session_state[f"{prefix}_ver"] = version
-                        st.session_state[f"{prefix}_v{version}_ids"] = ids
+    try:
+        result = results.get_result()
+    except (ValueError, RequestException) as exc:
+        _handle_auth_expired(exc, results, provider, recorder)
+        st.error(f"진행 상태를 불러오지 못했습니다. ({error_detail(exc)})")
+        result = None
+
+    if result is not None:
+        if base and base.answer_id in result.selected_answer_ids:
+            source = base.answer_id
+            prepared_key = f"coaching_{source}"
+            retry_label = "피드백 다시 받기" if prepared_key in st.session_state else "답변 피드백 받기"
+            if not st.session_state.get(prepared_key) and st.button(retry_label, key=f"prepare_{source}"):
+                try:
+                    st.session_state[prepared_key] = coaching.prepare_coaching(source)
+                except (ValueError, RequestException) as exc:
+                    _handle_auth_expired(exc, coaching, provider, recorder)
+                    st.warning(f"코칭을 준비하지 못했습니다. 일반 다시 답하기를 이용할 수 있습니다. {error_detail(exc)}")
+                else:
+                    if st.session_state[prepared_key] is None:
                         st.rerun()
-            else:
-                st.caption("구체적인 목표를 정할 근거가 부족합니다. 다시 답하기로 연습하세요.")
-    progress.progress(result.completed_questions / total, text=f"완료 {result.completed_questions} / {total}")
+            if prepared_key in st.session_state:
+                if st.session_state[prepared_key]:
+                    try:
+                        feedback = next((f for f in coaching.get_feedback() if f.answer_id == source), None)
+                    except (ValueError, RequestException) as exc:
+                        _handle_auth_expired(exc, coaching, provider, recorder)
+                        st.warning(f"피드백을 불러오지 못했습니다. {error_detail(exc)}")
+                        feedback = None
+                    if feedback is not None:
+                        st.text(feedback.quote)
+                        st.write(feedback.strength, feedback.improvement)
+                    if st.button("이 피드백으로 다시 연습", key=f"practice_{source}"):
+                        try:
+                            ids = recorder.issue_ids(question.question_id, source)
+                        except (ValueError, RequestException) as exc:
+                            _handle_auth_expired(exc, recorder, coaching, provider)
+                            st.warning(f"재연습을 시작하지 못했습니다. {error_detail(exc)}")
+                        else:
+                            prefix = f"ans_{question.question_id}"
+                            version = st.session_state.get(f"{prefix}_ver", 0) + 1
+                            st.session_state[f"{prefix}_ver"] = version
+                            st.session_state[f"{prefix}_v{version}_ids"] = ids
+                            st.rerun()
+                else:
+                    st.caption("구체적인 목표를 정할 근거가 부족합니다. 다시 답하기로 연습하세요.")
+        progress.progress(result.completed_questions / total, text=f"완료 {result.completed_questions} / {total}")
 
     with st.container(horizontal=True):
         st.button(

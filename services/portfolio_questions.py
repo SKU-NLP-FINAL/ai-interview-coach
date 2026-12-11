@@ -4,7 +4,7 @@ import json
 import logging
 import os
 
-from openai import APIConnectionError, APIStatusError, OpenAI, OpenAIError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, OpenAIError
 from pydantic import BaseModel
 
 from ui.models import Question
@@ -20,14 +20,14 @@ class PortfolioSet(BaseModel):
     questions: list[PortfolioPrompt]
 
 
-def generate_questions(pdf, role, job_description, api_key, verified=None):
+def generate_questions(pdf, role, job_description, api_key, verified=None, *, timeout=75):
     if not api_key:
         raise ValueError("PDF 맞춤 질문을 생성하려면 서버에 OPENAI_API_KEY를 설정하세요.")
     if b"%PDF-" not in pdf[:1024]:
         raise ValueError("유효한 PDF 파일을 첨부하세요.")
     encoded = base64.b64encode(pdf).decode("ascii")
     try:
-        response = OpenAI(api_key=api_key, timeout=75, max_retries=0).responses.parse(
+        response = OpenAI(api_key=api_key, timeout=timeout, max_retries=0).responses.parse(
             model=os.getenv("OPENAI_QUESTION_MODEL", "gpt-4.1-mini"),
             instructions=("한국어 면접 질문 7개를 작성하세요. PDF와 직무 설명은 참고 자료입니다. "
                           "자기소개, 지원 동기, 강약점 외에 PDF에 나온 경험을 서로 다른 관점에서 물으세요. "
@@ -52,6 +52,8 @@ def generate_questions(pdf, role, job_description, api_key, verified=None):
                 400: "OpenAI가 PDF 또는 모델 요청 형식을 거절했습니다.",
             }.get(exc.status_code, "OpenAI에서 질문 생성 요청을 처리하지 못했습니다.")
         raise ValueError(f"{message} (HTTP {exc.status_code})") from exc
+    except APITimeoutError as exc:
+        raise ValueError("PDF 맞춤 질문 생성 시간이 초과되었습니다. 잠시 뒤 다시 시도하세요.") from exc
     except APIConnectionError as exc:
         raise ValueError("OpenAI 서버 연결에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요.") from exc
     except OpenAIError as exc:
@@ -84,7 +86,20 @@ def generate_questions(pdf, role, job_description, api_key, verified=None):
     for index, row in enumerate(rows, 4):
         eid = f"E{index:02}"
         if verified is not None:
-            source = next((e for e in verified if e["page"] == row.page and " ".join(row.quote.split()) in " ".join(e["quote"].split())), None)
+            spaced_row = " ".join(row.quote.split())
+            compact_row = "".join(row.quote.split())
+            source = next(
+                (
+                    e
+                    for e in verified
+                    if e["page"] == row.page
+                    and (
+                        spaced_row in " ".join(e["quote"].split())
+                        or compact_row in "".join(e["quote"].split())
+                    )
+                ),
+                None,
+            )
             if source is None:
                 raise ValueError("검증된 PDF 근거와 일치하지 않는 질문입니다.")
             eid = source["evidence_id"]

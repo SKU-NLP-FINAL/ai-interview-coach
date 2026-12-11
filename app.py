@@ -21,6 +21,7 @@ import requests
 from ui import library
 
 from services.speech import DEFAULT_TRANSCRIBE_MODEL, FakeTranscriber, OpenAITranscriber, Transcriber
+from ui.answer_input import error_detail
 from ui.http_gateway import HttpSessionGateway
 from ui.intake import render_intake
 from ui.interview import render_interview
@@ -186,8 +187,8 @@ if stage == "intake":
         try:
             with st.spinner("면접 질문을 준비하고 있습니다."):
                 st.session_state["session_id"] = gateway.start_session(submission.session_input, submission.pdf_bytes)
-        except ValueError as exc:
-            st.error(str(exc))
+        except (ValueError, requests.RequestException) as exc:
+            st.error(error_detail(exc))
             st.stop()
         st.session_state["session_input"] = submission.session_input
         st.session_state["pdf_bytes"] = submission.pdf_bytes  # TODO(A 연결): services/portfolio.py로 전달

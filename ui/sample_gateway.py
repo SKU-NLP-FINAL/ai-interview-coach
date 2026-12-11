@@ -93,7 +93,7 @@ class SampleSessionGateway:
             succeeded = True
         finally:
             with self.advice_lock:
-                if succeeded:
+                if succeeded and prepared is not None:
                     self.advice[source] = prepared
                 self.advice_pending.pop(source, None)
                 waiter.set()

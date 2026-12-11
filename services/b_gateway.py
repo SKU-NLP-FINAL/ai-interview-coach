@@ -6,10 +6,10 @@ B의 질문 생성·답변 코칭·평가 기능을 D의 InterviewSession에 연
 """
 
 import os
-from threading import Lock, RLock
+from threading import Event, Lock, RLock
 
 from core.session import InterviewSession, BASE_QUESTION_IDS
-from services.retry_coaching import Coach, PROMPT
+from services.retry_coaching import COACH_MODEL_TIMEOUT, Coach, PROMPT
 from ui.models import (
     IssuedIds,
     Question,
@@ -52,6 +52,8 @@ class BSessionGateway:
 
         self.coach = None
         self.advice = {}
+        self.advice_lock = Lock()
+        self.advice_pending = {}
         self.session_lock = RLock()
         self.evaluations = {}
         self.evaluation_lock = Lock()
@@ -106,6 +108,8 @@ class BSessionGateway:
 
         self.coach = Coach(self.api_key or os.getenv("OPENAI_API_KEY"))
         self.advice = {}
+        self.advice_lock = Lock()
+        self.advice_pending = {}
         self.session_lock = RLock()
         self.evaluations = {}
         self.evaluation_lock = Lock()
@@ -118,21 +122,47 @@ class BSessionGateway:
 
     def list_questions(self):
         """Q01~Q03 기본 질문을 반환한다."""
-        return list(self.questions)
+        with self.session_lock:
+            return list(self.questions)
 
     def prepare_coaching(self, source):
         if self.session is None:
             raise RuntimeError("먼저 면접 세션을 시작해야 합니다.")
 
-        records = self.session.records()
-        if not any(a["base_answer_id"] == source and a["status"] == "completed" for a in records["attempts"]):
-            raise ValueError("완료한 기본 답변을 선택하세요.")
-
-        if source not in self.advice:
-            answer = next(a for a in self.list_answers() if a.answer_id == source)
-            self.advice[source] = self.coach.prepare(self.question_data[answer.question_id]["text"], answer)
-
-        prepared = self.advice[source]
+        with self.session_lock:
+            records = self.session.records()
+            if not any(a["base_answer_id"] == source and a["status"] == "completed" for a in records["attempts"]):
+                raise ValueError("완료한 기본 답변을 선택하세요.")
+            answer = self.confirmed_answers[source]
+            text = self.question_data[answer.question_id]["text"]
+        leader = False
+        with self.advice_lock:
+            if source in self.advice:
+                prepared = self.advice[source]
+                return prepared[1] if prepared else None
+            waiter = self.advice_pending.get(source)
+            if waiter is None:
+                waiter = Event()
+                self.advice_pending[source] = waiter
+                leader = True
+        if not leader:
+            waiter.wait(timeout=COACH_MODEL_TIMEOUT + 5)
+            with self.advice_lock:
+                if source in self.advice:
+                    prepared = self.advice[source]
+                    return prepared[1] if prepared else None
+            raise ValueError("코칭 준비가 완료되지 않았습니다. 다시 시도하세요.")
+        succeeded = False
+        prepared = None
+        try:
+            prepared = self.coach.prepare(text, answer)
+            succeeded = True
+        finally:
+            with self.advice_lock:
+                if succeeded and prepared is not None:
+                    self.advice[source] = prepared
+                self.advice_pending.pop(source, None)
+                waiter.set()
         return prepared[1] if prepared else None
 
     def issue_ids(self, question_id, source_answer_id=None):
@@ -143,20 +173,22 @@ class BSessionGateway:
 
         goal = None
         if source_answer_id is not None:
-            if not any(a.answer_id == source_answer_id and a.question_id == question_id for a in self.list_answers()):
-                raise ValueError("같은 문항의 완료 답변을 선택하세요.")
+            with self.session_lock:
+                if not any(a.answer_id == source_answer_id and a.question_id == question_id for a in self.list_answers()):
+                    raise ValueError("같은 문항의 완료 답변을 선택하세요.")
             goal = self.prepare_coaching(source_answer_id)
 
-        if question_id in BASE_QUESTION_IDS:
-            slot = self.session.start_attempt(question_id, goal)
+        with self.session_lock:
+            if question_id in BASE_QUESTION_IDS:
+                slot = self.session.start_attempt(question_id, goal)
 
-        elif question_id in self.follow_up_slots:
-            slot = self.follow_up_slots[question_id]
+            elif question_id in self.follow_up_slots:
+                slot = self.follow_up_slots[question_id]
 
-        else:
-            raise ValueError("존재하지 않는 질문 ID입니다.")
+            else:
+                raise ValueError("존재하지 않는 질문 ID입니다.")
 
-        self.slots[slot.answer_id] = slot
+            self.slots[slot.answer_id] = slot
 
         return IssuedIds(
             attempt_id=slot.attempt_id,
@@ -174,49 +206,50 @@ class BSessionGateway:
         if self.session is None:
             raise RuntimeError("먼저 면접 세션을 시작해야 합니다.")
 
-        slot = self.slots.get(answer.answer_id)
+        with self.session_lock:
+            slot = self.slots.get(answer.answer_id)
 
-        if slot is None:
-            raise ValueError("발급된 답변 ID를 찾을 수 없습니다.")
+            if slot is None:
+                raise ValueError("발급된 답변 ID를 찾을 수 없습니다.")
 
-        saved = self.session.submit_answer(
-            slot,
-            input_mode=answer.input_mode,
-            raw_transcript=answer.raw_transcript,
-            confirmed_text=answer.confirmed_text,
-            clip_id=answer.clip_id,
-            duration_seconds=answer.duration_seconds,
-        )
+            saved = self.session.submit_answer(
+                slot,
+                input_mode=answer.input_mode,
+                raw_transcript=answer.raw_transcript,
+                confirmed_text=answer.confirmed_text,
+                clip_id=answer.clip_id,
+                duration_seconds=answer.duration_seconds,
+            )
 
-        # 같은 answer_id의 재전송이면 중복 평가하지 않는다.
-        if not saved:
-            return False
+            # 같은 answer_id의 재전송이면 중복 평가하지 않는다.
+            if not saved:
+                return False
 
-        self.confirmed_answers[answer.answer_id] = answer
+            self.confirmed_answers[answer.answer_id] = answer
 
-        question_data = self._get_question_data(answer.question_id)
+            question_data = self._get_question_data(answer.question_id)
 
-        coaching = coach_answer(
-            question_data,
-            answer.confirmed_text,
-        )
+            coaching = coach_answer(
+                question_data,
+                answer.confirmed_text,
+            )
 
-        assessment = assess_answer(
-            question_data,
-            answer.confirmed_text,
-        )
+            assessment = assess_answer(
+                question_data,
+                answer.confirmed_text,
+            )
 
-        assessment["answer_id"] = answer.answer_id
+            assessment["answer_id"] = answer.answer_id
 
-        self.assessments[answer.answer_id] = assessment
+            self.assessments[answer.answer_id] = assessment
 
-        self.feedback[answer.answer_id] = to_feedback(
-            answer_id=answer.answer_id,
-            coaching=coaching,
-            confirmed_text=answer.confirmed_text,
-        )
+            self.feedback[answer.answer_id] = to_feedback(
+                answer_id=answer.answer_id,
+                coaching=coaching,
+                confirmed_text=answer.confirmed_text,
+            )
 
-        return True
+            return True
 
     # --------------------------------------------------
     # 꼬리질문
@@ -228,104 +261,107 @@ class BSessionGateway:
         if self.session is None:
             raise RuntimeError("먼저 면접 세션을 시작해야 합니다.")
 
-        records = self.session.records()
+        with self.session_lock:
+            records = self.session.records()
 
-        answer_record = next(
-            (
-                item for item in records["answers"]
-                if item["answer_id"] == answer_id
-            ),
-            None,
-        )
-
-        if answer_record is None:
-            raise ValueError("답변 기록을 찾을 수 없습니다.")
-
-        attempt = next(
-            (
-                item for item in records["attempts"]
-                if item["attempt_id"] == answer_record["attempt_id"]
-            ),
-            None,
-        )
-
-        if attempt is None:
-            raise ValueError("면접 시도 기록을 찾을 수 없습니다.")
-
-        # D가 이미 완료 처리한 경우 더 이상 질문하지 않는다.
-        if attempt["status"] == "completed":
-            return None
-
-        followups_answered = attempt["followups_answered"]
-
-        assessment = self.assessments.get(answer_id)
-
-        if assessment is None:
-            raise ValueError("답변 평가 결과가 없습니다.")
-
-        # 첫 꼬리질문에 대한 답변이 충분하면 조기 완료한다.
-        if followups_answered == 1 and assessment["is_sufficient"]:
-            self.session.complete_if_sufficient(
-                answer_id,
-                assessment["reason"],
+            answer_record = next(
+                (
+                    item for item in records["answers"]
+                    if item["answer_id"] == answer_id
+                ),
+                None,
             )
-            return None
 
-        # 두 번째 꼬리질문 답변까지 끝났다면 D가 완료 처리한 상태다.
-        if followups_answered >= 2:
-            return None
+            if answer_record is None:
+                raise ValueError("답변 기록을 찾을 수 없습니다.")
 
-        base_question = self._get_base_question(answer_record["question_id"])
-        base_id = base_question["question_id"]
+            attempt = next(
+                (
+                    item for item in records["attempts"]
+                    if item["attempt_id"] == answer_record["attempt_id"]
+                ),
+                None,
+            )
 
-        # 이미 생성된 꼬리질문이 있다면 같은 질문을 재사용한다.
-        if answer_id in self.follow_up_questions:
-            return self.follow_up_questions[answer_id]
+            if attempt is None:
+                raise ValueError("면접 시도 기록을 찾을 수 없습니다.")
 
-        answer = self.confirmed_answers[answer_id]
+            # D가 이미 완료 처리한 경우 더 이상 질문하지 않는다.
+            if attempt["status"] == "completed":
+                return None
 
-        follow_up_text = generate_follow_up(
-            question=base_question,
-            answer=answer.confirmed_text,
-            follow_up_count=followups_answered,
-        )
+            followups_answered = attempt["followups_answered"]
 
-        slot = self.session.add_follow_up(
-            parent_answer_id=answer_id,
-            text=follow_up_text,
-            evidence_ids=base_question.get("evidence_ids", []),
-            is_sufficient=assessment["is_sufficient"],
-            reason=assessment["reason"],
-        )
+            assessment = self.assessments.get(answer_id)
 
-        # D가 반환한 실제 슬롯을 그대로 보존한다.
-        self.follow_up_slots[slot.question_id] = slot
-        self.slots[slot.answer_id] = slot
+            if assessment is None:
+                raise ValueError("답변 평가 결과가 없습니다.")
 
-        question = Question(
-            question_id=slot.question_id,
-            topic="꼬리질문",
-            text=follow_up_text,
-            evidence_ids=tuple(base_question.get("evidence_ids", [])),
-            follow_up_of=base_id,
-        )
+            # 첫 꼬리질문에 대한 답변이 충분하면 조기 완료한다.
+            if followups_answered == 1 and assessment["is_sufficient"]:
+                self.session.complete_if_sufficient(
+                    answer_id,
+                    assessment["reason"],
+                )
+                return None
 
-        self.follow_up_questions[answer_id] = question
+            # 두 번째 꼬리질문 답변까지 끝났다면 D가 완료 처리한 상태다.
+            if followups_answered >= 2:
+                return None
 
-        return question
+            base_question = self._get_base_question(answer_record["question_id"])
+            base_id = base_question["question_id"]
+
+            # 이미 생성된 꼬리질문이 있다면 같은 질문을 재사용한다.
+            if answer_id in self.follow_up_questions:
+                return self.follow_up_questions[answer_id]
+
+            answer = self.confirmed_answers[answer_id]
+
+            follow_up_text = generate_follow_up(
+                question=base_question,
+                answer=answer.confirmed_text,
+                follow_up_count=followups_answered,
+            )
+
+            slot = self.session.add_follow_up(
+                parent_answer_id=answer_id,
+                text=follow_up_text,
+                evidence_ids=base_question.get("evidence_ids", []),
+                is_sufficient=assessment["is_sufficient"],
+                reason=assessment["reason"],
+            )
+
+            # D가 반환한 실제 슬롯을 그대로 보존한다.
+            self.follow_up_slots[slot.question_id] = slot
+            self.slots[slot.answer_id] = slot
+
+            question = Question(
+                question_id=slot.question_id,
+                topic="꼬리질문",
+                text=follow_up_text,
+                evidence_ids=tuple(base_question.get("evidence_ids", [])),
+                follow_up_of=base_id,
+            )
+
+            self.follow_up_questions[answer_id] = question
+
+            return question
 
     def choose_follow_up(self, answer_id, choice):
         """사용자의 꼬리질문 건너뛰기/계속 선택을 D에 전달한다."""
 
-        return self.session.choose_follow_up(
-            parent_answer_id=answer_id,
-            choice=choice,
-        )
+        with self.session_lock:
+            return self.session.choose_follow_up(
+                parent_answer_id=answer_id,
+                choice=choice,
+            )
 
     def completion_reason(self, answer_id):
         """C 화면에 표시할 완료 사유를 반환한다."""
 
-        records = self.session.records()
+        with self.session_lock:
+            records = self.session.records()
 
         answer = next(
             (
@@ -362,19 +398,23 @@ class BSessionGateway:
     # --------------------------------------------------
 
     def list_answers(self):
-        return list(self.confirmed_answers.values())
+        with self.session_lock:
+            return list(self.confirmed_answers.values())
 
     def get_feedback(self):
-        merged = dict(self.feedback)
-        for aid, pair in self.advice.items():
-            if pair:
-                merged[aid] = pair[0]
+        with self.session_lock:
+            merged = dict(self.feedback)
+        with self.advice_lock:
+            for aid, pair in self.advice.items():
+                if pair:
+                    merged[aid] = pair[0]
         return list(merged.values())
 
     def follow_up_texts(self):
         if self.session is None:
             return {}
-        return {q["question_id"]: q["text"] for q in self.session.records()["questions"]}
+        with self.session_lock:
+            return {q["question_id"]: q["text"] for q in self.session.records()["questions"]}
 
     def evaluation_key(self, pair, goal):
         return (self.session.session_id, pair["previous_answer_id"], pair["current_answer_id"],
@@ -410,16 +450,17 @@ class BSessionGateway:
         return evaluation
 
     def get_result(self):
-        result = self.session.get_result(
-            phrases=self.phrases,
-        )
-        for pair in result.get("retry_comparisons", ()):
-            goal = pair.get("practice_goal")
-            if goal:
-                with self.evaluation_lock:
-                    evaluation = self.evaluations.get(self.evaluation_key(pair, goal))
-                if evaluation:
-                    pair["evaluation"] = evaluation
+        with self.session_lock:
+            result = self.session.get_result(
+                phrases=self.phrases,
+            )
+            for pair in result.get("retry_comparisons", ()):
+                goal = pair.get("practice_goal")
+                if goal:
+                    with self.evaluation_lock:
+                        evaluation = self.evaluations.get(self.evaluation_key(pair, goal))
+                    if evaluation:
+                        pair["evaluation"] = evaluation
 
         repeated_phrases = tuple(
             RepeatedPhrase(

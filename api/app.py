@@ -1,7 +1,7 @@
 """Local, single-worker HTTP API for the v2 interview session."""
 from dataclasses import asdict, dataclass, field
 import os
-from openai import OpenAIError
+from openai import APITimeoutError, OpenAIError
 from services import portfolio, portfolio_questions
 from services.b_gateway import BSessionGateway
 from threading import Lock, RLock
@@ -92,19 +92,23 @@ def start_session(user: Annotated[str | None, Depends(live_access)], target_role
             api_key = os.getenv("OPENAI_API_KEY")
             if not api_key:
                 raise ValueError("PDF 면접을 시작하려면 서버 API 키가 필요합니다. .env의 OPENAI_API_KEY를 설정하고 서버를 다시 시작하세요.")
+            deadline = portfolio.monotonic() + 90
             try:
                 pages = portfolio.extract_pages(attachment)["pages"]
             except Exception as exc:
                 raise ValueError("PDF 파일을 읽을 수 없습니다.") from exc
             try:
-                evidence = portfolio.extract_evidence(pages)
+                evidence = portfolio.extract_evidence(pages, deadline=min(deadline, portfolio.monotonic() + 50))
+            except APITimeoutError as exc:
+                raise ValueError("PDF 근거 추출 시간이 초과되었습니다. 잠시 뒤 다시 시도하세요.") from exc
             except OpenAIError as exc:
                 raise ValueError("PDF 근거 추출 요청에 실패했습니다.") from exc
             if not evidence:
                 raise ValueError("PDF에서 인용할 근거를 찾지 못했습니다.")
             custom, _ = portfolio_questions.generate_questions(
-                attachment, inputs.target_role, job_description, api_key, verified=evidence
+                attachment, inputs.target_role, job_description, api_key, verified=evidence, timeout=portfolio.remaining_seconds(deadline)
             )
+            portfolio.remaining_seconds(deadline)
             gateway = BSessionGateway(evidence, gateway.phrases, api_key=api_key)
             sid = gateway.start_session(inputs, custom)
     except ValueError as exc:

@@ -51,6 +51,18 @@ def _on_retry_transcription(k: str) -> None:
     st.session_state.pop(f"{k}_digest", None)
 
 
+def error_detail(exc: Exception) -> str:
+    """HTTPError 응답 JSON의 detail을 꺼내거나 예외 메시지를 반환한다."""
+    if isinstance(exc, HTTPError) and exc.response is not None:
+        try:
+            payload = exc.response.json()
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict) and isinstance(payload.get("detail"), str) and payload["detail"].strip():
+            return payload["detail"]
+    return str(exc)
+
+
 def _on_new_attempt(key_prefix: str) -> None:
     """[콜백] 다시 답하기: 시도 번호를 올려 새 위젯·새 ID로 다시 답하게 한다. 이전 답변은 D에 남는다.
 
@@ -95,21 +107,28 @@ def _on_confirm(
         state[f"{k}_empty"] = True
         return
 
-    ids = state.get(f"{k}_ids")
-    if ids is None:
-        ids = recorder.issue_ids(question.question_id)
-        state[f"{k}_ids"] = ids
-    clip_id = f"CL-{ids.answer_id}" if mode == "voice" else None
-    answer = make_confirmed_answer(
-        question=question,
-        ids=ids,
-        input_mode=mode,
-        raw_transcript=raw,
-        confirmed_text=confirmed,
-        audio_seconds=seconds,
-        clip_id=clip_id,
-    )
-    recorder.submit_answer(answer)  # 같은 answer_id 재제출은 D가 무시한다
+    try:
+        ids = state.get(f"{k}_ids")
+        if ids is None:
+            ids = recorder.issue_ids(question.question_id)
+            state[f"{k}_ids"] = ids
+        clip_id = f"CL-{ids.answer_id}" if mode == "voice" else None
+        answer = make_confirmed_answer(
+            question=question,
+            ids=ids,
+            input_mode=mode,
+            raw_transcript=raw,
+            confirmed_text=confirmed,
+            audio_seconds=seconds,
+            clip_id=clip_id,
+        )
+        recorder.submit_answer(answer)  # 같은 answer_id 재제출은 D가 무시한다
+    except (ValueError, RequestException) as exc:
+        if isinstance(exc, HTTPError) and exc.response is not None and exc.response.status_code == 401 and getattr(recorder, "token", None):
+            state.clear()
+            return
+        state[f"{k}_confirm_error"] = error_detail(exc)
+        return
     if clip_id is not None and f"{k}_audio_bytes" in state:
         data = state[f"{k}_audio_bytes"]
         if uploader is not None:
@@ -117,6 +136,9 @@ def _on_confirm(
                 uploader.upload_audio(ids.answer_id, data)
             except HTTPError as exc:
                 status = exc.response.status_code if exc.response is not None else None
+                if status == 401 and getattr(uploader, "token", None):
+                    state.clear()
+                    return
                 state[f"{k}_pending_upload"] = (answer, data, status)
                 return
             except RequestException:
@@ -191,6 +213,9 @@ def render_answer_input(
                 uploader.upload_audio(saved.answer_id, data)
             except HTTPError as exc:
                 next_status = exc.response.status_code if exc.response is not None else None
+                if next_status == 401 and getattr(uploader, "token", None):
+                    state.clear()
+                    st.rerun()
                 state[f"{k}_pending_upload"] = (saved, data, next_status)
                 st.rerun()
             except RequestException:
@@ -281,6 +306,8 @@ def render_answer_input(
         st.warning("녹음 데이터를 찾지 못했습니다. 다시 녹음하거나 텍스트로 입력해 주세요.")
     if state.pop(f"{k}_empty", False):
         st.warning("확정할 답변 내용이 비어 있습니다.")
+    if confirm_error := state.pop(f"{k}_confirm_error", None):
+        st.error(f"답변을 확정하지 못했습니다. ({confirm_error})")
     st.button(
         "답변 확정",
         key=f"{k}_confirm",

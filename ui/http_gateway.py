@@ -108,7 +108,9 @@ class HttpSessionGateway:
         return question
 
     def completion_reason(self, answer_id):
-        decision = self.decisions[answer_id]
+        decision = self.decisions.get(answer_id)
+        if not decision:
+            return None
         return decision["reason"] if decision["end_reason"] == "sufficient" else None
 
     def choose_follow_up(self, answer_id, choice):

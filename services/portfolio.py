@@ -2,6 +2,7 @@ import json
 import os
 import re
 import unicodedata
+from time import monotonic
 import pymupdf
 
 from difflib import SequenceMatcher
@@ -21,7 +22,7 @@ load_dotenv(BASE_DIR / ".env")
 
 OPENAI_EVIDENCE_MODEL = os.getenv(
     "OPENAI_EVIDENCE_MODEL",
-    "gpt-6-luna"
+    "gpt-4.1-mini"
 )
 
 
@@ -101,17 +102,36 @@ def clean_content(text: str) -> str:
 # 3. 근거 추출
 # =========================================================
 
+def remaining_seconds(deadline):
+    seconds = deadline - monotonic()
+    if seconds <= 0:
+        raise ValueError("PDF 질문 준비 시간이 초과되었습니다. 다시 시도하세요.")
+    return seconds
+
+
+def response_object(response):
+    try:
+        result = json.loads(response.output_text)
+    except (TypeError, ValueError, AttributeError):
+        result = None
+    if not isinstance(result, dict):
+        raise ValueError("PDF 근거 분석 응답 형식을 확인할 수 없습니다. 다시 시도하세요.")
+    return result
+
+
 def extract_evidence(
     pages: list[dict],
-    client=None
+    client=None, *, deadline=None
 ) -> list[dict]:
 
     if not pages:
         return []
 
     # 외부에서 client를 전달하지 않으면 지연 생성
+    if deadline is None:
+        deadline = monotonic() + 50
     if client is None:
-        client = OpenAI()
+        client = OpenAI(timeout=remaining_seconds(deadline), max_retries=0)
 
     # extract_pages()를 거치지 않은 입력도 NFC로 통일
     pages = [
@@ -147,6 +167,7 @@ def extract_evidence(
     # -----------------------------------------------------
 
     response = client.responses.create(
+        timeout=remaining_seconds(deadline),
         model=OPENAI_EVIDENCE_MODEL,
         input=[
             {
@@ -173,11 +194,11 @@ def extract_evidence(
     # JSON 응답 파싱
     # -----------------------------------------------------
 
-    result = json.loads(response.output_text)
-    candidates = result.get("candidates", [])
+    result = response_object(response)
+    candidates = result.get("candidates")
 
     if not isinstance(candidates, list):
-        return []
+        raise ValueError("PDF 근거 목록 형식을 확인할 수 없습니다. 다시 시도하세요.")
 
     # =====================================================
     # 4. 원문 비교용 정규화
@@ -531,6 +552,7 @@ def extract_evidence(
     ) -> tuple[bool, str]:
 
         response = client.responses.create(
+            timeout=remaining_seconds(deadline),
             model=OPENAI_EVIDENCE_MODEL,
             input=[
                 {
@@ -583,7 +605,7 @@ PDF 원문과 LLM이 추출한 인용문을 비교하라.
             }
         )
 
-        result = json.loads(response.output_text)
+        result = response_object(response)
 
         same_meaning = (
             result.get("same_meaning") is True
