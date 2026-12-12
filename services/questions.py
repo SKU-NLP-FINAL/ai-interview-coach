@@ -7,9 +7,15 @@ from typing import Any
 def normalize_item(item: Any, category: str = "기타") -> dict:
     """A 담당자가 전달한 근거 하나를 공통 형식으로 정리한다."""
     if isinstance(item, dict):
+        item_category = item.get("category") or item.get("type") or category
+        if isinstance(item_category, list) and all(
+            isinstance(value, str) for value in item_category
+        ):
+            item_category = " ".join(item_category)
+
         return {
             "evidence_id": item.get("evidence_id") or item.get("id"),
-            "category": item.get("category") or item.get("type") or category,
+            "category": item_category,
             "content": str(
                 item.get("content")
                 or item.get("text")
@@ -75,9 +81,9 @@ def select_evidence(
     for item in evidence:
         searchable = (
             str(item["category"]) + " " + item["content"]
-        )
+        ).casefold()
 
-        if any(keyword in searchable for keyword in keywords):
+        if any(keyword.casefold() in searchable for keyword in keywords):
             selected.append(item)
 
         if len(selected) == 2:
@@ -130,16 +136,27 @@ def create_fallback_questions(
     """API 없이 기본 질문 3개를 생성한다."""
     job = clean_job(job)
 
-    q01_evidence = evidence[:2]
+    q01_evidence = select_evidence(
+        evidence,
+        (
+            "experience", "achievement", "technical_skill",
+            "problem_solving", "collaboration",
+            "경험", "성과", "기술", "문제", "협업",
+        ),
+    ) or evidence[:2]
 
     q02_evidence = select_evidence(
         evidence,
-        ("지원", "동기", "목표", "관심", "고객", "선택"),
+        ("motivation", "지원", "동기", "목표", "관심", "고객", "선택"),
     )
 
     q03_evidence = select_evidence(
         evidence,
-        ("강점", "약점", "역량", "개선", "협업", "해결", "수행"),
+        (
+            "experience", "problem_solving", "collaboration",
+            "achievement", "technical_skill",
+            "강점", "약점", "역량", "개선", "협업", "해결", "수행",
+        ),
     )
 
     return [

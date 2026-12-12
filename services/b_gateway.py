@@ -62,9 +62,66 @@ class BSessionGateway:
     # 세션 시작
     # --------------------------------------------------
 
+    @staticmethod
+    def _adapt_custom_question(item):
+        """Map D's contract question dictionaries or shared Question objects."""
+        if isinstance(item, Question):
+            question_id = item.question_id
+            topic = item.topic
+            text = item.text
+            evidence_ids = item.evidence_ids
+        elif isinstance(item, dict):
+            question_id = item.get("question_id")
+            topic = item.get("topic")
+            text = item.get("text")
+            evidence_ids = item.get("evidence_ids", ())
+        else:
+            raise TypeError("맞춤 질문은 Question 또는 계약 형식 dict여야 합니다.")
+
+        if (
+            not isinstance(question_id, str)
+            or question_id not in {f"Q{number:02d}" for number in range(4, 11)}
+        ):
+            raise ValueError("맞춤 질문 ID는 Q04~Q10이어야 합니다.")
+        if not isinstance(topic, str) or not topic.strip():
+            raise ValueError(f"{question_id}의 topic이 올바르지 않습니다.")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"{question_id}의 text가 올바르지 않습니다.")
+        if (
+            not isinstance(evidence_ids, (list, tuple))
+            or any(not isinstance(evidence_id, str) for evidence_id in evidence_ids)
+        ):
+            raise ValueError(f"{question_id}의 evidence_ids가 올바르지 않습니다.")
+
+        return Question(
+            question_id=question_id,
+            topic=topic,
+            text=text,
+            evidence_ids=tuple(evidence_ids),
+            follow_up_of=None,
+        )
+
     def start_session(self, session_input, custom_questions=()):
         """새 면접 세션을 시작한다."""
 
+        generated = generate_questions(
+            job=session_input.target_role,
+            evidence=self.evidence,
+            job_posting=session_input.job_description or "",
+        )
+
+        from services.questions import make_question, normalize_evidence
+        evidence = normalize_evidence(self.evidence)
+        custom_ids = set()
+        for item in custom_questions:
+            q = self._adapt_custom_question(item)
+            if q.question_id in custom_ids:
+                raise ValueError(f"맞춤 질문 ID가 중복되었습니다: {q.question_id}")
+            custom_ids.add(q.question_id)
+            sources = [e for e in evidence if e["evidence_id"] in q.evidence_ids]
+            question = make_question(q.question_id, q.topic, q.text, "경험을 구체적으로 설명한다.", sources)
+            question["evidence_ids"] = list(q.evidence_ids)
+            generated.append(question)
         self.target_role = session_input.target_role
         self.job_description = session_input.job_description
 
@@ -73,17 +130,6 @@ class BSessionGateway:
             job_description=self.job_description,
         )
 
-        generated = generate_questions(
-            job=self.target_role,
-            evidence=self.evidence,
-            job_posting=self.job_description or "",
-        )
-
-        from services.questions import make_question, normalize_evidence
-        evidence = normalize_evidence(self.evidence)
-        for q in custom_questions:
-            sources = [e for e in evidence if e["evidence_id"] in q.evidence_ids]
-            generated.append(make_question(q.question_id, q.topic, q.text, "경험을 구체적으로 설명한다.", sources))
         self.questions = []
         self.question_data = {}
 
@@ -386,6 +432,9 @@ class BSessionGateway:
             return None
 
         if attempt["end_reason"] == "sufficient":
+            for assessment in records["assessments"]:
+                if assessment.get("answer_id") == answer_id and assessment.get("reason"):
+                    return assessment["reason"]
             return "답변 내용이 충분하여 면접 문항을 완료했습니다."
 
         if attempt["end_reason"] == "followup_limit":
