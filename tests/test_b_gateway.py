@@ -1,8 +1,10 @@
 
 import unittest
+from unittest.mock import patch
 
 from services.b_gateway import BSessionGateway
-from ui.models import SessionInput, ConfirmedAnswer
+from services.questions import generate_questions, normalize_evidence
+from ui.models import SessionInput, ConfirmedAnswer, Question, SessionResult
 
 
 class BGatewayTests(unittest.TestCase):
@@ -48,6 +50,121 @@ class BGatewayTests(unittest.TestCase):
             ["Q01", "Q02", "Q03"],
         )
 
+    def test_q02_topic_matches_shared_contract(self):
+        question = self.gateway.list_questions()[1]
+
+        self.assertEqual(question.topic, "지원 동기")
+
+    def test_english_type_array_preserves_original_evidence_fields(self):
+        evidence = normalize_evidence({
+            "evidence": [
+                {
+                    "evidence_id": "E01",
+                    "page": 1,
+                    "quote": "원문 인용",
+                    "type": ["experience", "motivation"],
+                }
+            ]
+        })
+
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["category"], "experience motivation")
+        self.assertEqual(evidence[0]["content"], "원문 인용")
+        self.assertEqual(evidence[0]["source_quote"], "원문 인용")
+        self.assertEqual(evidence[0]["evidence_id"], "E01")
+        self.assertEqual(evidence[0]["page"], 1)
+
+    def test_english_evidence_types_are_selected_for_related_questions(self):
+        questions = generate_questions(
+            "기술영업",
+            {
+                "evidence": [
+                    {
+                        "evidence_id": "E01",
+                        "page": 1,
+                        "quote": "프로젝트에서 기능을 개발했다.",
+                        "type": "experience",
+                    },
+                    {
+                        "evidence_id": "E02",
+                        "page": 2,
+                        "quote": "이 직무에 지원한 이유가 있다.",
+                        "type": ["motivation"],
+                    },
+                ]
+            },
+        )
+
+        self.assertEqual(questions[0]["evidence_ids"], ["E01"])
+        self.assertEqual(questions[1]["evidence_ids"], ["E02"])
+
+    def test_custom_questions_are_registered_in_contract_order(self):
+        custom_questions = [
+            {
+                "question_id": "Q04",
+                "topic": "문제 해결",
+                "text": "어떤 방식으로 문제를 해결했나요?",
+                "evidence_ids": ["E01"],
+            },
+            Question(
+                question_id="Q10",
+                topic="동기",
+                text="이 직무를 선택한 이유는 무엇인가요?",
+                evidence_ids=("E02",),
+            ),
+        ]
+
+        self.gateway.start_session(
+            SessionInput(target_role="IT 기술영업"),
+            custom_questions=custom_questions,
+        )
+
+        questions = self.gateway.list_questions()
+        self.assertEqual(
+            [question.question_id for question in questions],
+            ["Q01", "Q02", "Q03", "Q04", "Q10"],
+        )
+        self.assertEqual(questions[3].evidence_ids, ("E01",))
+        self.assertEqual(questions[4].text, custom_questions[1].text)
+        for qid in ("Q04", "Q10"):
+            self.assertTrue(self.gateway.issue_ids(qid).attempt_id)
+
+    def test_duplicate_custom_question_ids_are_rejected(self):
+        question = {
+            "question_id": "Q04",
+            "topic": "경험",
+            "text": "경험을 설명해 주세요.",
+            "evidence_ids": [],
+        }
+
+        with self.assertRaisesRegex(ValueError, "중복"):
+            self.gateway.start_session(
+                SessionInput(target_role="IT 기술영업"),
+                custom_questions=[question, question],
+            )
+
+    def test_retry_comparisons_are_preserved_on_result(self):
+        comparison = {"question_id": "Q01", "attempt_ids": ["A01", "A02"]}
+        result_data = {
+            "selected_answer_ids": [],
+            "completed_questions": 0,
+            "total_questions": 3,
+            "repeated_phrases": [],
+            "retry_question_id": None,
+            "retry_comparisons": [comparison],
+        }
+
+        with patch.object(self.gateway.session, "get_result", return_value=result_data):
+            result = self.gateway.get_result()
+
+        self.assertIsInstance(result, SessionResult)
+        self.assertEqual(result.retry_comparisons, (comparison,))
+
+    def test_retry_comparisons_default_to_empty(self):
+        result = self.gateway.get_result()
+
+        self.assertEqual(result.retry_comparisons, ())
+
     def test_first_follow_up_is_generated(self):
         question = self.gateway.list_questions()[0]
 
@@ -88,7 +205,11 @@ class BGatewayTests(unittest.TestCase):
             follow_up_answer_id
         )
 
-        self.assertIsNotNone(reason)
+        assessment = next(
+            item for item in self.gateway.session.records()["assessments"]
+            if item["answer_id"] == follow_up_answer_id
+        )
+        self.assertEqual(reason, assessment["reason"])
 
     def test_insufficient_first_follow_up_allows_second(self):
         question = self.gateway.list_questions()[0]
@@ -112,6 +233,9 @@ class BGatewayTests(unittest.TestCase):
         )
 
         self.assertIsNotNone(second_follow_up)
+        self.assertNotEqual(first_follow_up.text, second_follow_up.text)
+        self.assertIn("결과", second_follow_up.text)
+        self.assertIn("배운 점", second_follow_up.text)
 
         second_answer_id = self.submit_text(
             second_follow_up,
